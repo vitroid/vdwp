@@ -1,291 +1,322 @@
-#!/usr/bin/env python
+"""Chemical potential contributions for ideal gases and molecular degrees of freedom."""
 
-import vdwp.physconst as pc
+from __future__ import annotations
+
+from logging import DEBUG, basicConfig, getLogger
+from typing import Any, overload
+
 import numpy as np
-from logging import getLogger, DEBUG, basicConfig
+from numpy.typing import NDArray
+
+from vdwp import physconst as pc
 from vdwp.decorators import deprecated_alias
 
-
-# atomic mass in g/mol
-# OBSOLETE
-# def _IdealGas(Temp, pressure, atomicmass):
-#     A = 2.0 * np.pi * (atomicmass * 0.001 / pc.NA) * pc.kB * Temp / (pc.h**2)
-#     return -pc.NkB * Temp * (1.5 * np.log(A) + np.log(pc.kB * Temp / pressure))
+FloatArray = NDArray[np.floating[Any]]
+FloatOrArray = float | FloatArray
 
 
-def translational_contribution_to_chemical_potential(temperature, mass):
-    """Calculate the translational contribution to chemical potential for an ideal gas.
+@overload
+def translational_contribution_to_chemical_potential(
+    temperature: float, mass: float
+) -> float: ...
+@overload
+def translational_contribution_to_chemical_potential(
+    temperature: FloatArray, mass: float
+) -> FloatArray: ...
+def translational_contribution_to_chemical_potential(
+    temperature: FloatOrArray, mass: float
+) -> FloatOrArray:
+    """Translational thermal de Broglie contribution to chemical potential [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        mass: Molecular mass in g/mol
+        temperature: Temperature [K] (scalar or array).
+        mass: Molecular mass [g/mol].
+
+    Returns:
+        Translational contribution [kJ/mol].
     """
-    return (
+    val = (
         -pc.NkB
         * temperature
-        * (3.0 / 2.0)
+        * 1.5
         * np.log(mass * 0.001 / pc.NA * 2.0 * np.pi * pc.kB * temperature / pc.h**2)
     )
+    return float(val) if np.ndim(temperature) == 0 else np.asarray(val, dtype=float)
 
 
 @deprecated_alias("translational_contribution_to_chemical_potential")
-def Avalue(temperature, mass):
-    pass
+def Avalue(temperature: FloatOrArray, mass: float) -> FloatOrArray:
+    raise NotImplementedError
 
 
-# ixx,iyy,izz: moment of inertia in (atomic mass g/mol) x A**2 (Use output of momentofinertia.py)
-# c_coeff == coeff comes from moment of inertia
-
-
-def rotational_contribution_to_chemical_potential(temperature, ixx, iyy, izz):
-    """Calculate the rotational contribution to chemical potential for a non-linear molecule.
+@overload
+def rotational_contribution_to_chemical_potential(
+    temperature: float, ixx: float, iyy: float, izz: float
+) -> float: ...
+@overload
+def rotational_contribution_to_chemical_potential(
+    temperature: FloatArray, ixx: float, iyy: float, izz: float
+) -> FloatArray: ...
+def rotational_contribution_to_chemical_potential(
+    temperature: FloatOrArray, ixx: float, iyy: float, izz: float
+) -> FloatOrArray:
+    """Rotational contribution to chemical potential for a non-linear molecule [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        ixx, iyy, izz: Principal moments of inertia in (atomic mass g/mol) x A**2
+        temperature: Temperature [K].
+        ixx, iyy, izz: Principal moments of inertia [(g/mol) * AA^2].
+
+    Returns:
+        Rotational contribution [kJ/mol].
     """
-    ixx *= 0.001 / pc.NA * 1e-10**2
-    iyy *= 0.001 / pc.NA * 1e-10**2
-    izz *= 0.001 / pc.NA * 1e-10**2
-    return (
+    unit = (0.001 / pc.NA) * (1e-10**2)
+    ixx_si = ixx * unit
+    iyy_si = iyy * unit
+    izz_si = izz * unit
+    val = (
         -pc.NkB
         * temperature
         * (
-            (1.0 / 2.0) * np.log(ixx * iyy * izz)
-            + (3.0 / 2.0) * np.log(2.0 * np.pi * pc.kB * temperature / pc.h**2)
+            0.5 * np.log(ixx_si * iyy_si * izz_si)
+            + 1.5 * np.log(2.0 * np.pi * pc.kB * temperature / pc.h**2)
         )
     )
+    return float(val) if np.ndim(temperature) == 0 else np.asarray(val, dtype=float)
 
 
 @deprecated_alias("rotational_contribution_to_chemical_potential")
-def Cvalue(temperature, ixx, iyy, izz):
-    pass
+def Cvalue(
+    temperature: FloatOrArray, ixx: float, iyy: float, izz: float
+) -> FloatOrArray:
+    raise NotImplementedError
 
 
-def linear_molecule_rotational_contribution(temperature, ixx):
-    """Calculate the rotational contribution to chemical potential for a linear molecule.
+@overload
+def linear_molecule_rotational_contribution(
+    temperature: float, ixx: float
+) -> float: ...
+@overload
+def linear_molecule_rotational_contribution(
+    temperature: FloatArray, ixx: float
+) -> FloatArray: ...
+def linear_molecule_rotational_contribution(
+    temperature: FloatOrArray, ixx: float
+) -> FloatOrArray:
+    """Rotational contribution to chemical potential for a linear molecule [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        ixx: Moment of inertia in (atomic mass g/mol) x A**2
+        temperature: Temperature [K].
+        ixx: Moment of inertia [(g/mol) * AA^2].
+
+    Returns:
+        Rotational contribution [kJ/mol].
     """
-    ixx *= 0.001 / pc.NA * 1e-10**2
-    return (
+    ixx_si = ixx * (0.001 / pc.NA) * (1e-10**2)
+    val = (
         -pc.NkB
         * temperature
-        * (np.log(ixx) + np.log(2.0 * np.pi * pc.kB * temperature / pc.h**2))
+        * (np.log(ixx_si) + np.log(2.0 * np.pi * pc.kB * temperature / pc.h**2))
     )
+    return float(val) if np.ndim(temperature) == 0 else np.asarray(val, dtype=float)
 
 
 @deprecated_alias("linear_molecule_rotational_contribution")
-def Cvalue2(temperature, ixx):
-    pass
+def Cvalue2(temperature: FloatOrArray, ixx: float) -> FloatOrArray:
+    raise NotImplementedError
 
 
-# suggested new name: contribution_from_symmetry
-def symmetry_correction_to_chemical_potential(temperature, symmetry_number):
-    """Calculate the symmetry correction to chemical potential.
+@overload
+def symmetry_correction_to_chemical_potential(
+    temperature: float, symmetry_number: float
+) -> float: ...
+@overload
+def symmetry_correction_to_chemical_potential(
+    temperature: FloatArray, symmetry_number: float
+) -> FloatArray: ...
+def symmetry_correction_to_chemical_potential(
+    temperature: FloatOrArray, symmetry_number: float
+) -> FloatOrArray:
+    """Rotational symmetry-number correction ``+RT ln(sigma_sym)`` [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        symmetry_number: Number of indistinguishable orientations
+        temperature: Temperature [K].
+        symmetry_number: Number of indistinguishable molecular orientations.
+
+    Returns:
+        Symmetry correction [kJ/mol].
     """
-    return pc.NkB * temperature * np.log(symmetry_number)
+    val = pc.NkB * temperature * np.log(symmetry_number)
+    return float(val) if np.ndim(temperature) == 0 else np.asarray(val, dtype=float)
 
 
 @deprecated_alias("symmetry_correction_to_chemical_potential")
-def SymmetryFix(temperature, symmetry):
-    pass
+def SymmetryFix(temperature: FloatOrArray, symmetry: float) -> FloatOrArray:
+    raise NotImplementedError
 
 
-# In case dimen == 3, even if you change it,
-# both water and guest share the same value and therefore they cancel.
-# Correction for empty integration.
-def phase_space_integration_correction(temperature, degrees_of_freedom):
-    """Calculate the correction for phase space integration.
+@overload
+def phase_space_integration_correction(
+    temperature: float, degrees_of_freedom: int
+) -> float: ...
+@overload
+def phase_space_integration_correction(
+    temperature: FloatArray, degrees_of_freedom: int
+) -> FloatArray: ...
+def phase_space_integration_correction(
+    temperature: FloatOrArray, degrees_of_freedom: int
+) -> FloatOrArray:
+    """Orientational phase-space volume correction for free-gas integration [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        degrees_of_freedom: Number of rotational degrees of freedom (1 for linear, 3 for non-linear)
+        temperature: Temperature [K].
+        degrees_of_freedom: Rotational angular dimension (0: monatomic, 1: linear, 3: non-linear).
+
+    Returns:
+        Correction [kJ/mol] (``-RT ln(8 pi^2)`` for 3, ``-RT ln(4 pi)`` for 1, ``0`` otherwise).
     """
     if degrees_of_freedom == 3:
-        return -pc.NkB * temperature * np.log(8 * np.pi**2)
+        val = -pc.NkB * temperature * np.log(8.0 * np.pi**2)
     elif degrees_of_freedom == 1:
-        return -pc.NkB * temperature * np.log(4 * np.pi)
+        val = -pc.NkB * temperature * np.log(4.0 * np.pi)
     else:
-        return 0.0
+        return 0.0 if np.ndim(temperature) == 0 else np.zeros_like(temperature, dtype=float)
+    return float(val) if np.ndim(temperature) == 0 else np.asarray(val, dtype=float)
 
 
 @deprecated_alias("phase_space_integration_correction")
-def IntegrationFixMinus(temperature, dimension):
-    pass
+def IntegrationFixMinus(
+    temperature: FloatOrArray, dimension: int
+) -> FloatOrArray:
+    raise NotImplementedError
 
 
-# ixx,iyy,izz: moment of inertia in (atomic mass) x A**2 (Use output of momentofinertia.py)
-# For use with ideal gas EOS.
-# suggested_new_name: corrections_due_to_molecular_shape
+@overload
 def molecular_chemical_potential_corrections(
-    temperature, mass, symmetry_number, moment_of_inertia, debug=False
-):
-    """Calculate all corrections to the chemical potential for a molecule.
+    temperature: float,
+    mass: float,
+    symmetry_number: float,
+    moment_of_inertia: tuple[float, float, float],
+    debug: bool = False,
+) -> float: ...
+@overload
+def molecular_chemical_potential_corrections(
+    temperature: FloatArray,
+    mass: float,
+    symmetry_number: float,
+    moment_of_inertia: tuple[float, float, float],
+    debug: bool = False,
+) -> FloatArray: ...
+def molecular_chemical_potential_corrections(
+    temperature: FloatOrArray,
+    mass: float,
+    symmetry_number: float,
+    moment_of_inertia: tuple[float, float, float],
+    debug: bool = False,
+) -> FloatOrArray:
+    """Combined translational, rotational, and symmetry contributions [kJ/mol].
 
     Args:
-        temperature: Temperature in Kelvin
-        mass: Molecular mass in g/mol
-        symmetry_number: Number of indistinguishable orientations
-        moment_of_inertia: Tuple of (ixx, iyy, izz) in (atomic mass g/mol) x A**2
-        debug: Whether to print debug information
+        temperature: Temperature [K].
+        mass: Molecular mass [g/mol].
+        symmetry_number: Rotational symmetry number.
+        moment_of_inertia: Principal moments of inertia ``(ixx, iyy, izz)`` in ``(g/mol) * AA^2``.
+        debug: Emit debug logs if True.
+
+    Returns:
+        Combined kinetic/steric correction [kJ/mol].
     """
-    logger = getLogger()
+    logger = getLogger(__name__)
     ixx, iyy, izz = moment_of_inertia
-    value = translational_contribution_to_chemical_potential(temperature, mass)
-    if ixx == 0:
-        # monatomic
-        degrees_of_freedom = 0
+    trans = translational_contribution_to_chemical_potential(temperature, mass)
+    if ixx == 0.0:
         if debug:
-            logger.debug(f"{temperature}\tTemperature")
-            logger.debug(f"{value}\tTranslational contribution")
-        return value
-    elif izz == 0:
-        # rodlike
-        degrees_of_freedom = 1
+            logger.debug("%s\tTemperature", temperature)
+            logger.debug("%s\tTranslational contribution", trans)
+        return trans
+    if izz == 0.0:
+        rot = symmetry_correction_to_chemical_potential(
+            temperature, symmetry_number
+        ) + linear_molecule_rotational_contribution(temperature, ixx)
         if debug:
-            logger.debug(f"{temperature}\tTemperature")
-            logger.debug(f"{value}\tTranslational contribution")
-            logger.debug(
-                symmetry_correction_to_chemical_potential(temperature, symmetry_number)
-                + linear_molecule_rotational_contribution(temperature, ixx),
-                "\tRotational contribution",
-            )
-        return (
-            value
-            + symmetry_correction_to_chemical_potential(temperature, symmetry_number)
-            + linear_molecule_rotational_contribution(temperature, ixx)
-        )
-    else:
-        # polyatomic
-        degrees_of_freedom = 3
-        if debug:
-            logger.debug(f"{temperature}\tTemperature")
-            logger.debug(f"{value}\tTranslational contribution")
-            logger.debug(
-                symmetry_correction_to_chemical_potential(temperature, symmetry_number)
-                + rotational_contribution_to_chemical_potential(
-                    temperature, ixx, iyy, izz
-                ),
-                "\tRotational contribution",
-            )
-        return (
-            value
-            + symmetry_correction_to_chemical_potential(temperature, symmetry_number)
-            + rotational_contribution_to_chemical_potential(temperature, ixx, iyy, izz)
-        )
+            logger.debug("%s\tTemperature", temperature)
+            logger.debug("%s\tTranslational contribution", trans)
+            logger.debug("%s\tRotational contribution", rot)
+        return trans + rot
+
+    rot = symmetry_correction_to_chemical_potential(
+        temperature, symmetry_number
+    ) + rotational_contribution_to_chemical_potential(temperature, ixx, iyy, izz)
+    if debug:
+        logger.debug("%s\tTemperature", temperature)
+        logger.debug("%s\tTranslational contribution", trans)
+        logger.debug("%s\tRotational contribution", rot)
+    return trans + rot
 
 
 @deprecated_alias("molecular_chemical_potential_corrections")
-def StericFix(temperature, mass, symmetry, moment_of_inertia, debug=False):
-    pass
+def StericFix(
+    temperature: FloatOrArray,
+    mass: float,
+    symmetry: float,
+    moment_of_inertia: tuple[float, float, float],
+    debug: bool = False,
+) -> FloatOrArray:
+    raise NotImplementedError
 
 
-# #ixx,iyy,izz: moment of inertia in (atomic mass) x A**2 (Use output of momentofinertia.py)
-# def StericFix2(T,mass,symm,ixx=0,iyy=0,izz=0,debug=False):
-#     value = Avalue(T,mass)
-#     if ixx == 0:
-#         #monatomic
-#         dimen = 0
-#         if debug:
-#             logger.debug value, "\tAvalue"
-#             logger.debug value, "\tAvalue"
-#         return value
-#     elif izz == 0:
-#         #rodlike
-#         dimen = 1
-#         if debug:
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue2(T,ixx), "\tCvalue2"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue2(T,ixx), "\tCvalue2"
-#         return value + Cvalue2(T,ixx)
-#     else:
-#         #polyatomic
-#         dimen = 3
-#         if debug:
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue(T,ixx, iyy, izz), "\tCvalue"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue(T,ixx, iyy, izz), "\tCvalue"
-#         return value + Cvalue(T,ixx, iyy, izz)
+@overload
+def ideal_gas_chemical_potential(temperature: float, pressure: float) -> float: ...
+@overload
+def ideal_gas_chemical_potential(
+    temperature: FloatArray, pressure: FloatOrArray
+) -> FloatArray: ...
+@overload
+def ideal_gas_chemical_potential(
+    temperature: FloatOrArray, pressure: FloatArray
+) -> FloatArray: ...
+def ideal_gas_chemical_potential(
+    temperature: FloatOrArray, pressure: FloatOrArray
+) -> FloatOrArray:
+    """Configurational chemical potential of an ideal gas ``-RT ln(k_B T / P)`` [kJ/mol].
 
-
-# #for use with histogram (== result of integration)
-# def StericFix3(T,mass,symm,ixx=0,iyy=0,izz=0,debug=False):
-#     value = Avalue(T,mass)
-#     if ixx == 0:
-#         #monatomic
-#         dimen = 0
-#         if debug:
-#             logger.debug value, "\tAvalue"
-#             logger.debug value, "\tAvalue"
-#         return value
-#     elif izz == 0:
-#         #rodlike
-#         dimen = 1
-#         if debug:
-#             logger.debug SymmetryFix(T, symm), "\tSymmetryFix"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue2(T,ixx), "\tCvalue2"
-#             logger.debug SymmetryFix(T, symm), "\tSymmetryFix"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue2(T,ixx), "\tCvalue2"
-#         return value + SymmetryFix(T, symm) + Cvalue2(T,ixx)
-#     else:
-#         #polyatomic
-#         dimen = 3
-#         if debug:
-#             logger.debug SymmetryFix(T, symm), "\tSymmetryFix"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue(T,ixx, iyy, izz), "\tCvalue"
-#             logger.debug SymmetryFix(T, symm), "\tSymmetryFix"
-#             logger.debug value, "\tAvalue"
-#             logger.debug Cvalue(T,ixx, iyy, izz), "\tCvalue"
-#         return value + SymmetryFix(T, symm) + Cvalue(T,ixx, iyy, izz)
-
-
-# suggested_new_name: chemical_potential_of_ideal_gas
-def ideal_gas_chemical_potential(temperature, pressure):
-    """Calculate the chemical potential of an ideal gas.
+    Passing fugacity ``f`` [Pa] in place of ``pressure`` yields the exact
+    real-gas configurational chemical potential compatible with ``vdwp.ljd``.
 
     Args:
-        temperature: Temperature in Kelvin
-        pressure: Pressure in Pa
+        temperature: Temperature [K].
+        pressure: Pressure or fugacity [Pa].
+
+    Returns:
+        Configurational chemical potential [kJ/mol].
     """
-    return -pc.NkB * temperature * (np.log(pc.kB * temperature / pressure))
+    val = -pc.NkB * temperature * np.log(pc.kB * temperature / pressure)
+    if np.ndim(temperature) == 0 and np.ndim(pressure) == 0:
+        return float(val)
+    return np.asarray(val, dtype=float)
 
 
 @deprecated_alias("ideal_gas_chemical_potential")
-def chempot(temperature, pressure):
-    pass
+def chempot(temperature: FloatOrArray, pressure: FloatOrArray) -> FloatOrArray:
+    raise NotImplementedError
 
 
-def test():
-    import antoine
+def test() -> None:
+    from vdwp import antoine
 
     basicConfig(level=DEBUG)
-    logger = getLogger()
-
-    A = 5.40221
-    B = 1838.675
-    C = -31.737
+    logger = getLogger(__name__)
+    A, B, C = antoine.WATER_ANTOINE_ABC
     for T in range(273, 293):
         logger.debug(
+            "%s",
             [
                 T,
-                ideal_gas_chemical_potential(T, 101326)
-                + translational_contribution_to_chemical_potential(T, 16),
+                ideal_gas_chemical_potential(float(T), pc.ATM_TO_PA)
+                + translational_contribution_to_chemical_potential(float(T), 16.0),
                 ideal_gas_chemical_potential(
-                    T, antoine.calculate_vapor_pressure(T, A, B, C)
+                    float(T), antoine.calculate_vapor_pressure(float(T), A, B, C)
                 ),
-            ]
+            ],
         )
 
 

@@ -1,24 +1,28 @@
 [tool.poetry]
 name = "vdwp"
-version = "0.1.0"
-description = ""
+version = "0.2.0"
+description = "van der Waals--Platteeuw statistical thermodynamics library for clathrate hydrates."
 authors = ["vitroid <vitroid@gmail.com>"]
 readme = "README.md"
+packages = [{ include = "vdwp" }]
 
 [tool.poetry.dependencies]
 python = ">=3.11,<3.14"
-numpy = "^2.2.5"
-jupyter = "^1.1.1"
-matplotlib = "^3.10.1"
-attrdict = "^2.0.1"
-genice2 = "^2.2.9"
-genice2-cage = "^2.5.2"
-pandoc = "^2.4"
-pymatgen = "^2025.4.24"
+numpy = "^2.0"
+scipy = "^1.13"
+matplotlib = { version = "^3.10.1", optional = true }
+jupyter = { version = "^1.1.1", optional = true }
+genice2 = { version = "^2.2.9", optional = true }
+genice2-cage = { version = "^2.5.2", optional = true }
+pymatgen = { version = "^2025.4.24", optional = true }
+pandoc = { version = "^2.4", optional = true }
 
+[tool.poetry.extras]
+plot = ["matplotlib"]
+notebooks = ["matplotlib", "jupyter", "genice2", "genice2-cage", "pymatgen", "pandoc"]
 
 [tool.poetry.group.dev.dependencies]
-pymatgen = "^2025.4.24"
+pytest = "^8.0"
 
 [build-system]
 requires = ["poetry-core"]

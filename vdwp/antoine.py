@@ -1,68 +1,73 @@
-#!/usr/bin/env python
-# coding: utf-8
+"""Antoine vapor pressure equation and chemical potential helpers."""
 
-from math import *
-import physconst as pc
+from __future__ import annotations
+
+import math
+
+from vdwp import physconst as pc
 from vdwp.decorators import deprecated_alias
 
-# use ABC values in NIST database
-# http://webbook.nist.gov/cgi/cbook.cgi?ID=C287923&Mask=4&Type=ANTOINE&Plot=on
+# Antoine coefficients from NIST WebBook (bar-based -> converted via 101325 Pa/atm
+# as in the original vdwp convention; valid 273..303 K for water).
+WATER_ANTOINE_ABC: tuple[float, float, float] = (5.40221, 1838.675, -31.737)
 
 
-def calculate_vapor_pressure(T, A, B, C):  # in Pa
-    """Calculate vapor pressure using Antoine equation.
+def calculate_vapor_pressure(T: float, A: float, B: float, C: float) -> float:
+    """Calculate vapor pressure [Pa] using the Antoine equation.
 
     Args:
-        T: Temperature in Kelvin
-        A, B, C: Antoine equation coefficients
+        T: Temperature [K].
+        A: Antoine A coefficient.
+        B: Antoine B coefficient [K].
+        C: Antoine C coefficient [K].
+
     Returns:
-        Vapor pressure in Pascal
+        Vapor pressure [Pa].
     """
-    return 10.0 ** (A - B / (C + T)) * 101325.0
+    return float(10.0 ** (A - B / (C + T)) * pc.ATM_TO_PA)
 
 
 @deprecated_alias("calculate_vapor_pressure")
-def VaporPressure(T, A, B, C):
-    pass
+def VaporPressure(T: float, A: float, B: float, C: float) -> float:
+    raise NotImplementedError
 
 
-# for Relative value. See Antoine.pages
-def calculate_chemical_potential_for_polyatomic(T, A, B, C):
-    """Calculate chemical potential for polyatomic molecules using Antoine equation.
+def calculate_chemical_potential_for_polyatomic(
+    T: float, A: float, B: float, C: float
+) -> float:
+    """Calculate relative chemical potential [kJ/mol] for a polyatomic liquid
+    using its Antoine vapor pressure.
 
     Args:
-        T: Temperature in Kelvin
-        A, B, C: Antoine equation coefficients
+        T: Temperature [K].
+        A: Antoine A coefficient.
+        B: Antoine B coefficient [K].
+        C: Antoine C coefficient [K].
+
     Returns:
-        Chemical potential in J/mol
+        Relative chemical potential [kJ/mol].
     """
-    return -pc.NkB * T * (4 * log(T) + (-A + B / (C + T)) * log(10))
+    return float(-pc.NkB * T * (4.0 * math.log(T) + (-A + B / (C + T)) * math.log(10.0)))
 
 
 @deprecated_alias("calculate_chemical_potential_for_polyatomic")
-def ChemicalPotentialPolyatomic(T, A, B, C):
-    pass
+def ChemicalPotentialPolyatomic(T: float, A: float, B: float, C: float) -> float:
+    raise NotImplementedError
 
 
-def calculate_chemical_potential_of_water(T):
-    """Calculate chemical potential of water using Antoine equation.
+def calculate_chemical_potential_of_water(T: float) -> float:
+    """Calculate relative chemical potential of liquid water [kJ/mol] via Antoine's equation.
 
     Args:
-        T: Temperature in Kelvin
+        T: Temperature [K] (accurate for 273..303 K).
+
     Returns:
-        Chemical potential of water in J/mol
+        Relative chemical potential of liquid water [kJ/mol].
     """
-    # from NIST webbook, correct between 273..303K
-    A = 5.40221
-    B = 1838.675
-    C = -31.737
-    # from NIST webbook, correct between 255.9..373K
-    # A = 4.6543
-    # B = 1435.264
-    # C = -64.848
+    A, B, C = WATER_ANTOINE_ABC
     return calculate_chemical_potential_for_polyatomic(T, A, B, C)
 
 
 @deprecated_alias("calculate_chemical_potential_of_water")
-def ChemicalPotentialOfWater(T):
-    pass
+def ChemicalPotentialOfWater(T: float) -> float:
+    raise NotImplementedError
