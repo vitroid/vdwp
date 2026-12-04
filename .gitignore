@@ -1,15 +1,27 @@
-*.pyc
-*~
-*.histo
-*.fvalues
-*.log
-data.old2/
-MT2022-prepare/hydratem/*
-bucket/
-*.lock
-eq.txt
+# Python
 __pycache__/
-*.dSYM
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.lock
+
+# OS / Editor
+.DS_Store
+*~
+*.log
+.vscode/
+
+# Local archived/separated directories (not part of the vdwp Python library)
 2017/
-package-lock.json
+cage_integral/
+histogram/
+svelte-app/
 node_modules/
+package-lock.json
+eq.txt

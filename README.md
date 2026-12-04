@@ -26,8 +26,7 @@ poetry add ../vdwp
 Optional extras:
 
 ```bash
-pip install -e "../vdwp[plot]"       # matplotlib
-pip install -e "../vdwp[notebooks]"  # jupyter, matplotlib, genice2, pymatgen, pandoc
+pip install -e "../vdwp[plot]"  # matplotlib
 ```
 
 ## Quick Start
