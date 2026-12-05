@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Hashable
+
+from vdwp import crystals
 
 CageId = int | str
 
@@ -181,6 +183,90 @@ SH_MS94 = StructureParams(
     b_cp=0.141e-3,
 )
 
+# ---------------------------------------------------------------------------
+# Standard literature guest presets (Sloan & Koh, 2008 / Ballard & Sloan, 2000)
+# ---------------------------------------------------------------------------
+
+METHANE_SK08 = GuestParams(
+    name="CH4",
+    a=0.3834,
+    sigma=3.1439,
+    eps_k=155.59,
+    Tc=190.564,
+    Pc=4.5992e6,
+    omega=0.0115,
+)
+
+ETHANE_SK08 = GuestParams(
+    name="C2H6",
+    a=0.5651,
+    sigma=3.2469,
+    eps_k=188.18,
+    Tc=305.32,
+    Pc=4.872e6,
+    omega=0.0995,
+)
+
+PROPANE_SK08 = GuestParams(
+    name="C3H8",
+    a=0.6502,
+    sigma=3.3093,
+    eps_k=203.31,
+    Tc=369.83,
+    Pc=4.248e6,
+    omega=0.1523,
+)
+
+# ---------------------------------------------------------------------------
+# Crystallographic 3-shell oxygen subshells (genice2 CS1 a_0=12.03 AA, CS2 a_0=17.31 AA)
+# ---------------------------------------------------------------------------
+
+SHELLS_SI_3SHELL: dict[CageId, tuple[tuple[float, int], ...]] = {
+    # 5^12 cage: 20 (1st) + 20 (2nd) + 36 (3rd) = 76 waters (R < 8.6 AA)
+    12: (
+        (3.8121, 8), (3.9798, 12),
+        (6.6062, 8), (6.7250, 12),
+        (7.9201, 24), (8.4212, 12),
+    ),
+    # 5^12 6^2 cage: 24 (1st) + 24 (2nd) + 32 (3rd) = 80 waters (R < 8.7 AA)
+    14: (
+        (4.0302, 8), (4.2532, 4), (4.4768, 8), (4.6716, 4),
+        (6.8205, 8), (7.0259, 4), (7.2560, 8), (7.4487, 4),
+        (8.1195, 8), (8.1637, 4), (8.3354, 8), (8.5065, 4), (8.5437, 8),
+    ),
+}
+
+SHELLS_SII_3SHELL: dict[CageId, tuple[tuple[float, int], ...]] = {
+    # 5^12 cage: 20 (1st) + 20 (2nd) + 24 (3rd) = 64 waters (R < 8.5 AA)
+    12: (
+        (3.7477, 2), (3.8536, 6), (3.9601, 12),
+        (6.5348, 2), (6.6312, 6), (6.7252, 12),
+        (7.8132, 6), (7.8680, 6), (7.8931, 12),
+    ),
+    # 5^12 6^4 cage: 28 (1st) + 28 (2nd) + 42 (3rd) = 98 waters (R < 9.2 AA)
+    16: (
+        (4.6158, 12), (4.7083, 4), (4.7257, 12),
+        (7.4042, 12), (7.4954, 4), (7.5152, 12),
+        (8.6550, 6), (8.8248, 12), (8.8253, 24),
+    ),
+}
+
+_GAP_TIP4P_SI_SII: float = crystals.mu_e["CS1"] - crystals.mu_e["CS2"]
+
+SI_3SHELL_SK08 = replace(
+    SI_PP72,
+    dmu0=1.297,
+    dh0_ice=1.389,
+    shells=SHELLS_SI_3SHELL,
+)
+
+SII_3SHELL_SK08 = replace(
+    SII_PP72,
+    dmu0=1.297 - _GAP_TIP4P_SI_SII,
+    dh0_ice=1.389 - _GAP_TIP4P_SI_SII,
+    shells=SHELLS_SII_3SHELL,
+)
+
 __all__ = [
     "CageId",
     "GuestParams",
@@ -189,7 +275,14 @@ __all__ = [
     "ETHANE_PP72",
     "PROPANE_PP72",
     "CO2_PP72",
+    "METHANE_SK08",
+    "ETHANE_SK08",
+    "PROPANE_SK08",
     "SI_PP72",
     "SII_PP72",
     "SH_MS94",
+    "SHELLS_SI_3SHELL",
+    "SHELLS_SII_3SHELL",
+    "SI_3SHELL_SK08",
+    "SII_3SHELL_SK08",
 ]

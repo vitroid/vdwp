@@ -263,10 +263,78 @@ class TestLegacyVdWPAndEquilibrium(unittest.TestCase):
             275.0, P, guests, structs, n_theta=100, n_s=8
         )
         self.assertTrue(sl.fluid_curve.has_vle)
+        pinch = sl.fluid_curve.vle_pinch
+        self.assertIsNotNone(pinch)
+        assert pinch is not None
+        self.assertAlmostEqual(pinch.f1_Pa / 1e6, 3.70, places=1)
+        self.assertAlmostEqual(pinch.f2_Pa / 1e6, 0.372, places=2)
+        self.assertLess(pinch.y2_vapor, pinch.y2_liquid)
         self.assertEqual(len(sl.loops_r["sI"]), 1)
         self.assertEqual(len(sl.loops_r["sII"]), 1)
+        self.assertEqual(len(sl.coexistence_bands), 1)
         self.assertGreater(len(sl.water_rich_transitions), 0)
         self.assertGreater(len(sl.fluid_rich_transitions), 0)
+
+        # Ideal gas has no VLE pinch
+        fc_ig = eos.compute_binary_fluid_curve(275.0, P, guests, use_eos=False)
+        self.assertIsNone(fc_ig.vle_pinch)
+
+    def test_coexistence_bands_polygons_and_tieline_z2r(self) -> None:
+        # Exact lever-rule midpoint check in (z2, r)
+        pA = (0.10, 0.05)  # r=0.15, z2=1/3
+        pB = (0.04, 0.06)  # r=0.10, z2=0.6
+        z_arr, r_arr = equilibrium.tieline_curve_z2r(pA, pB, n_pts=3)
+        self.assertAlmostEqual(float(r_arr[1]), 0.125, places=12)
+        self.assertAlmostEqual(float(z_arr[1]), 0.055 / 0.125, places=12)
+
+        P = 50.0 * pc.ATM_TO_PA
+        ethane_sii = models.GuestParams(
+            name="C2H6", a=0.5651, sigma=3.3400, eps_k=179.62, Tc=305.32, Pc=4.872e6, omega=0.0995
+        )
+        guests = (models.METHANE_PP72, ethane_sii)
+        structs = (models.SI_PP72, models.SII_PP72)
+        sl = equilibrium.extract_binary_isothermal_domains(278.0, P, guests, structs, n_theta=120, n_s=8)
+        self.assertEqual(len(sl.coexistence_bands), 2)
+        b_lo, b_hi = sl.coexistence_bands
+        self.assertLess(float(b_lo.r_first[0, 1]), float(b_hi.r_first[0, 1]))
+        for band in sl.coexistence_bands:
+            poly_r = band.polygon_r
+            poly_z = band.polygon_z2r(n_cap=8)
+            np.testing.assert_allclose(poly_r[0], poly_r[-1], atol=1e-12)
+            np.testing.assert_allclose(poly_z[0], poly_z[-1], atol=1e-12)
+
+    def test_trace_structural_transitions_across_ice_and_liquid(self) -> None:
+        P = 50.0 * pc.ATM_TO_PA
+        ethane_sii = models.GuestParams(
+            name="C2H6", a=0.5651, sigma=3.3400, eps_k=179.62, Tc=305.32, Pc=4.872e6, omega=0.0995
+        )
+        guests = (models.METHANE_PP72, ethane_sii)
+        structs = (models.SI_PP72, models.SII_PP72)
+        tr = equilibrium.trace_structural_transitions(
+            P, [260.0, 270.0, 278.0, 284.0], guests, structs, n_theta=120, n_s=6
+        )
+        self.assertEqual(len(tr["water_rich"]), 2)
+        self.assertEqual(len(tr["fluid_rich"]), 2)
+        # Low-ethane branch exists up to Q1 (~279.8 K): 3 temperatures (260, 270, 278)
+        self.assertEqual(len(tr["water_rich"][0]), 3)
+        self.assertEqual(len(tr["fluid_rich"][0]), 3)
+        # High-ethane branch exists up to Q2 (~287.0 K): all 4 temperatures
+        self.assertEqual(len(tr["water_rich"][1]), 4)
+        self.assertEqual(len(tr["fluid_rich"][1]), 4)
+        self.assertEqual(tr["water_rich"][1][0].water_phase, "ice")
+        self.assertEqual(tr["water_rich"][1][-1].water_phase, "liquid")
+        # High-ethane fluid-rich z2_first is shifted below water-rich z2_first
+        self.assertLess(tr["fluid_rich"][1][1].z2_first, tr["water_rich"][1][1].z2_first)
+
+    def test_3shell_sk08_presets(self) -> None:
+        self.assertEqual(sum(z for _, z in models.SHELLS_SI_3SHELL[12]), 76)
+        self.assertEqual(sum(z for _, z in models.SHELLS_SI_3SHELL[14]), 80)
+        self.assertEqual(sum(z for _, z in models.SHELLS_SII_3SHELL[12]), 64)
+        self.assertEqual(sum(z for _, z in models.SHELLS_SII_3SHELL[16]), 98)
+        p_ch4 = equilibrium.solve_dissociation_pressure(
+            273.15, models.METHANE_SK08, models.SI_3SHELL_SK08, use_eos=True
+        )
+        self.assertAlmostEqual(p_ch4 / 1e6, 2.635, places=2)
 
 
 if __name__ == "__main__":

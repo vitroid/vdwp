@@ -107,6 +107,97 @@ class QuadruplePoint:
     r_second: tuple[float, float]       # (r1, r2) in structures[1]
 
 
+def tieline_curve_z2r(
+    p_first: tuple[float, float],
+    p_second: tuple[float, float],
+    n_pts: int = 10,
+) -> tuple[Float64Array, Float64Array]:
+    """Map a straight lever-rule tie-line in ``(r1, r2)`` to ``(z2, r)`` coordinates.
+
+    Because ``r(w) = (1 - w) r_A + w r_B`` and ``z2(w) = r2(w) / r(w)``, a linear
+    two-phase tie-line in ``(r1, r2)`` maps to a smooth rational curve in ``(z2, r)``
+    whenever ``r_A != r_B``.
+    """
+    w = np.linspace(0.0, 1.0, n_pts, dtype=np.float64)
+    r1 = (1.0 - w) * float(p_first[0]) + w * float(p_second[0])
+    r2 = (1.0 - w) * float(p_first[1]) + w * float(p_second[1])
+    r_tot = r1 + r2
+    z2 = np.where(r_tot > 0.0, r2 / r_tot, 0.0)
+    return z2, r_tot
+
+
+@dataclass(frozen=True)
+class CoexistenceBand:
+    """Connected two-phase coexistence branch between two hydrate structures.
+
+    Ordered monotonically from the water-rich three-phase edge (``W + H_A + H_B``)
+    to the fluid-rich three-phase edge (``H_A + H_B + F``).
+    """
+
+    structures: tuple[str, str]
+    f_points: Float64Array      # (K, 2) array of (f1, f2) [Pa] along Phi_A == Phi_B
+    r_first: Float64Array       # (K, 2) array of (r1, r2) on structures[0] boundary
+    r_second: Float64Array      # (K, 2) array of (r1, r2) on structures[1] boundary
+
+    @property
+    def polygon_r(self) -> Float64Array:
+        """Closed ``(2K + 1, 2)`` polygon of the two-phase region in ``(r1, r2)``."""
+        r1 = np.concatenate([self.r_first[:, 0], self.r_second[::-1, 0], [self.r_first[0, 0]]])
+        r2 = np.concatenate([self.r_first[:, 1], self.r_second[::-1, 1], [self.r_first[0, 1]]])
+        return np.column_stack([r1, r2])
+
+    def polygon_z2r(self, n_cap: int = 8) -> Float64Array:
+        """Closed polygon of the two-phase region in ``(z2, r)`` with exact lever-rule caps."""
+        rt_a = self.r_first[:, 0] + self.r_first[:, 1]
+        z_a = np.where(rt_a > 0.0, self.r_first[:, 1] / rt_a, 0.0)
+        rt_b = self.r_second[:, 0] + self.r_second[:, 1]
+        z_b = np.where(rt_b > 0.0, self.r_second[:, 1] / rt_b, 0.0)
+        z_f, r_f = tieline_curve_z2r(
+            (float(self.r_first[-1, 0]), float(self.r_first[-1, 1])),
+            (float(self.r_second[-1, 0]), float(self.r_second[-1, 1])),
+            n_pts=n_cap,
+        )
+        z_w, r_w = tieline_curve_z2r(
+            (float(self.r_second[0, 0]), float(self.r_second[0, 1])),
+            (float(self.r_first[0, 0]), float(self.r_first[0, 1])),
+            n_pts=n_cap,
+        )
+        z_poly = np.concatenate([z_a, z_f[1:-1], z_b[::-1], z_w[1:]])
+        r_poly = np.concatenate([rt_a, r_f[1:-1], rt_b[::-1], r_w[1:]])
+        return np.column_stack([z_poly, r_poly])
+
+
+@dataclass(frozen=True)
+class StructuralTransitionPoint:
+    """Three-phase structural transition state (``W + H_A + H_B`` or ``H_A + H_B + F``)."""
+
+    T: float
+    kind: Literal["water_rich", "fluid_rich"]
+    water_phase: Literal["liquid", "ice"]
+    f1_Pa: float
+    f2_Pa: float
+    r_first: tuple[float, float]        # (r1, r2) in structures[0]
+    r_second: tuple[float, float]       # (r1, r2) in structures[1]
+
+    @property
+    def r_tot_first(self) -> float:
+        return self.r_first[0] + self.r_first[1]
+
+    @property
+    def r_tot_second(self) -> float:
+        return self.r_second[0] + self.r_second[1]
+
+    @property
+    def z2_first(self) -> float:
+        rt = self.r_tot_first
+        return self.r_first[1] / rt if rt > 0.0 else 0.0
+
+    @property
+    def z2_second(self) -> float:
+        rt = self.r_tot_second
+        return self.r_second[1] / rt if rt > 0.0 else 0.0
+
+
 @dataclass(frozen=True)
 class IsothermalSlice:
     """Isothermal cross-section of a binary-guest hydrate phase diagram at ``(T, P)``."""
@@ -127,6 +218,7 @@ class IsothermalSlice:
     water_rich_transitions: tuple[tuple[float, float], ...] = ()
     fluid_rich_transitions: tuple[tuple[float, float], ...] = ()
     loops_f: dict[str, list[Float64Array]] = field(default_factory=dict)
+    coexistence_bands: tuple[CoexistenceBand, ...] = ()
 
 
 class HydrateSystem:
@@ -817,11 +909,13 @@ def extract_binary_isothermal_domains(
         intervals[sB].append(seg_for[sB])
 
     # Augment tie-lines by sweeping radius s between exact W+sI+sII and sI+sII+F vertices
-    # so even nearly-radial coexistence curves are densely sampled.
+    # so even nearly-radial coexistence curves are densely sampled and grouped into bands.
+    coexistence_bands: list[CoexistenceBand] = []
     if water_rich_transitions and fluid_rich_transitions:
         dense_tl_f: list[tuple[float, float]] = []
         dense_tl_r: list[tuple[tuple[float, float], tuple[float, float]]] = []
-        for f1_w, f2_w in water_rich_transitions:
+        w_sorted = sorted(water_rich_transitions, key=lambda pt: float(np.arctan2(pt[1], pt[0])))
+        for f1_w, f2_w in w_sorted:
             s_start = float(np.hypot(f1_w, f2_w))
             th_start = float(np.arctan2(f2_w, f1_w))
             f1_f, f2_f = min(
@@ -834,6 +928,9 @@ def extract_binary_isothermal_domains(
                 continue
             th_lo = max(0.0, min(th_start, th_end) - 0.05)
             th_hi = min(0.5 * np.pi, max(th_start, th_end) + 0.05)
+            band_f: list[tuple[float, float]] = []
+            band_rA: list[tuple[float, float]] = []
+            band_rB: list[tuple[float, float]] = []
             for s_cur in np.linspace(s_start, s_end, 25):
                 def _diff_th(th_val: float) -> float:
                     return float(
@@ -850,7 +947,21 @@ def extract_binary_isothermal_domains(
                         dense_tl_f.append((f1c, f2c))
                         r1_A, r2_A = sys.composition(sA, [f1c, f2c])
                         r1_B, r2_B = sys.composition(sB, [f1c, f2c])
-                        dense_tl_r.append(((float(r1_A), float(r2_A)), (float(r1_B), float(r2_B))))
+                        pA = (float(r1_A), float(r2_A))
+                        pB = (float(r1_B), float(r2_B))
+                        dense_tl_r.append((pA, pB))
+                        band_f.append((f1c, f2c))
+                        band_rA.append(pA)
+                        band_rB.append(pB)
+            if len(band_f) >= 2:
+                coexistence_bands.append(
+                    CoexistenceBand(
+                        structures=(sA, sB),
+                        f_points=np.asarray(band_f, dtype=np.float64),
+                        r_first=np.asarray(band_rA, dtype=np.float64),
+                        r_second=np.asarray(band_rB, dtype=np.float64),
+                    )
+                )
         if len(dense_tl_f) >= len(tielines_f):
             tielines_f = dense_tl_f
             tielines_r = dense_tl_r
@@ -909,7 +1020,123 @@ def extract_binary_isothermal_domains(
         water_rich_transitions=tuple(water_rich_transitions),
         fluid_rich_transitions=tuple(fluid_rich_transitions),
         loops_f=loops_f,
+        coexistence_bands=tuple(coexistence_bands),
     )
+
+
+def trace_structural_transitions(
+    P_Pa: float,
+    T_grid: ArrayLike,
+    guests: Sequence[GuestParams],
+    structures: Sequence[StructureParams] = (SI_PP72, SII_PP72),
+    *,
+    use_eos: bool = True,
+    kij: ArrayLike | None = None,
+    n_theta: int = 180,
+    n_s: int = 6,
+    n_grid: int = 500,
+    water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
+    angle_tol: float = 0.25,
+) -> dict[Literal["water_rich", "fluid_rich"], list[list[StructuralTransitionPoint]]]:
+    """Trace three-phase structural transition boundaries across temperature at fixed ``P``.
+
+    For each temperature in ascending ``T_grid``, extracts the exact water-rich
+    (``W + H_A + H_B``) and fluid-rich (``H_A + H_B + F``) structural transition vertices
+    and groups them into continuous branches ordered by increasing polar angle
+    ``atan2(f2, f1)`` (i.e. increasing guest-2 chemical potential).
+
+    Returns:
+        Dictionary ``{"water_rich": [branch_0, ...], "fluid_rich": [branch_0, ...]}``
+        where each branch is a list of ``StructuralTransitionPoint`` sorted by ``T``.
+    """
+    if len(guests) != 2 or len(structures) != 2:
+        raise ValueError("trace_structural_transitions requires exactly 2 guests and 2 structures.")
+
+    sA, sB = structures[0].name, structures[1].name
+    T_sorted = np.sort(np.asarray(T_grid, dtype=np.float64))
+
+    branches: dict[Literal["water_rich", "fluid_rich"], list[list[StructuralTransitionPoint]]] = {
+        "water_rich": [],
+        "fluid_rich": [],
+    }
+    branch_angles: dict[Literal["water_rich", "fluid_rich"], list[float]] = {
+        "water_rich": [],
+        "fluid_rich": [],
+    }
+
+    for T_val in T_sorted:
+        T_f = float(T_val)
+        sl = extract_binary_isothermal_domains(
+            T_f,
+            P_Pa,
+            guests,
+            structures,
+            use_eos=use_eos,
+            kij=kij,
+            n_theta=n_theta,
+            n_s=n_s,
+            n_grid=n_grid,
+            water_activity=water_activity,
+            water_phase=water_phase,
+        )
+        sys = HydrateSystem(
+            T_f,
+            P_Pa,
+            guests,
+            structures,
+            n_grid=n_grid,
+            water_activity=water_activity,
+            water_phase=water_phase,
+        )
+        for kind, raw_pts in (
+            ("water_rich", sl.water_rich_transitions),
+            ("fluid_rich", sl.fluid_rich_transitions),
+        ):
+            k_lit: Literal["water_rich", "fluid_rich"] = kind
+            pts_sorted = sorted(raw_pts, key=lambda pt: float(np.arctan2(pt[1], pt[0])))
+            used_branches: set[int] = set()
+            for f1, f2 in pts_sorted:
+                th = float(np.arctan2(f2, f1))
+                rA = sys.composition(sA, [f1, f2])
+                rB = sys.composition(sB, [f1, f2])
+                tp = StructuralTransitionPoint(
+                    T=T_f,
+                    kind=k_lit,
+                    water_phase=sl.water_phase,
+                    f1_Pa=float(f1),
+                    f2_Pa=float(f2),
+                    r_first=(float(rA[0]), float(rA[1])),
+                    r_second=(float(rB[0]), float(rB[1])),
+                )
+                # Match to nearest unassigned existing branch by polar angle
+                best_idx: int | None = None
+                best_dist = angle_tol
+                for b_idx, b_th in enumerate(branch_angles[k_lit]):
+                    if b_idx in used_branches:
+                        continue
+                    dist = abs(th - b_th)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_idx = b_idx
+                if best_idx is None:
+                    branches[k_lit].append([tp])
+                    branch_angles[k_lit].append(th)
+                    used_branches.add(len(branches[k_lit]) - 1)
+                else:
+                    branches[k_lit][best_idx].append(tp)
+                    branch_angles[k_lit][best_idx] = th
+                    used_branches.add(best_idx)
+
+    # Ensure branches are ordered by initial polar angle (low guest-2 -> high guest-2)
+    for k_lit in ("water_rich", "fluid_rich"):
+        order = sorted(
+            range(len(branches[k_lit])),
+            key=lambda i: float(np.arctan2(branches[k_lit][i][0].f2_Pa, branches[k_lit][i][0].f1_Pa)),
+        )
+        branches[k_lit] = [branches[k_lit][i] for i in order]
+
+    return branches
 
 
 __all__ = [
@@ -917,8 +1144,11 @@ __all__ = [
     "CoexistenceResult",
     "RidgePoint",
     "QuadruplePoint",
+    "CoexistenceBand",
+    "StructuralTransitionPoint",
     "IsothermalSlice",
     "HydrateSystem",
+    "tieline_curve_z2r",
     "solve_water_rich_boundary",
     "solve_gas_rich_boundary",
     "compute_single_coexistence",
@@ -926,4 +1156,5 @@ __all__ = [
     "solve_dissociation_pressure",
     "compute_binary_three_phase_ridge",
     "extract_binary_isothermal_domains",
+    "trace_structural_transitions",
 ]

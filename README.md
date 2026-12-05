@@ -5,12 +5,12 @@ A typed Python library for **van der Waals–Platteeuw (vdWP)** statistical ther
 ## Features
 
 - **Kihara / Lennard-Jones–Devonshire (LJD) cell potentials** (`vdwp.ljd`): 1-shell and multi-shell spherical cell potentials, overflow-safe cage free-energy integration, and Langmuir adsorption constants.
-- **Equations of state** (`vdwp.eos`): ideal gas and multicomponent Peng–Robinson EOS with lower-convex-hull vapor–liquid equilibrium (VLE) loop removal for binary fluid mixtures.
+- **Equations of state** (`vdwp.eos`): ideal gas and multicomponent Peng–Robinson EOS with lower-convex-hull vapor–liquid equilibrium (VLE) loop removal and `FluidCurve.vle_pinch` pinch-point detection for binary fluid mixtures.
 - **Empty-hydrate reference thermodynamics** (`vdwp.reference`): analytic Parrish–Prausnitz / Holder integrals for liquid water ($\Delta\mu_w^{\beta - L}$) and ice ($\Delta\mu_w^{\beta - \mathrm{ice}}$), automatic stable water-phase switching (`water_phase="auto"`), and ice melting temperature $T_{\mathrm{ice}}(P)$.
 - **Phase equilibrium & coexistence solvers** (`vdwp.equilibrium`):
   - Generic `HydrateSystem` supporting arbitrary guest mixtures and crystal structures (sI, sII, sH, 1-shell or multi-shell).
-  - Single-component water-rich ($L_w + H$) and gas-rich ($H + V$) coexistence composition bounds, dissociation temperature $T_{\mathrm{diss}}(P)$, and dissociation pressure $P_{\mathrm{diss}}(T)$.
-  - Binary-mixture 3-phase dissociation ridges, 4-phase structural transition points ($L_w + \mathrm{sI} + \mathrm{sII} + V$), and exact isothermal stability domains with two-phase tie-lines.
+  - Single-component water-rich ($W + H$) and gas-rich ($H + V$) coexistence composition bounds, dissociation temperature $T_{\mathrm{diss}}(P)$, and dissociation pressure $P_{\mathrm{diss}}(T)$.
+  - Binary-mixture 3-phase dissociation ridges, 4-phase structural transition points ($L_w + \mathrm{sI} + \mathrm{sII} + F$), exact isothermal stability domains with connected two-phase `CoexistenceBand` polygons (`polygon_r`, `polygon_z2r`, `tieline_curve_z2r`), and temperature-traced three-phase structural transition boundaries (`trace_structural_transitions`).
 - **PEP 561 typed** (`vdwp/py.typed`) with lean core dependencies (`numpy`, `scipy`).
 
 ## Installation
@@ -68,7 +68,7 @@ sl = vdwp.extract_binary_isothermal_domains(278.0, P, guests, structures)
 
 ## Package Layout
 
-- `vdwp/models.py`: `GuestParams`, `StructureParams`, and literature presets (`METHANE_PP72`, `ETHANE_PP72`, `PROPANE_PP72`, `CO2_PP72`, `SI_PP72`, `SII_PP72`, `SH_MS94`).
+- `vdwp/models.py`: `GuestParams`, `StructureParams`, 1-shell PP72 presets (`METHANE_PP72`, `ETHANE_PP72`, `PROPANE_PP72`, `CO2_PP72`, `SI_PP72`, `SII_PP72`, `SH_MS94`), and 3-shell Sloan–Koh (2008) / `genice2` presets (`METHANE_SK08`, `ETHANE_SK08`, `PROPANE_SK08`, `SHELLS_SI_3SHELL`, `SHELLS_SII_3SHELL`, `SI_3SHELL_SK08`, `SII_3SHELL_SK08`).
 - `vdwp/ljd.py`: Kihara/LJD cell potential and cage integration (`ljd/ljd.py` is retained as a compatibility shim).
 - `vdwp/eos.py`: Peng–Robinson EOS and binary fluid VLE envelope.
 - `vdwp/reference.py`: Empty-hydrate reference chemical potential differences.

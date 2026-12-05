@@ -10,6 +10,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from vdwp.eos import (
     FluidCurve,
+    VLEPinch,
     compute_binary_fluid_curve,
     gas_fugacity_pure,
     pr_eos_mixture,
@@ -17,11 +18,13 @@ from vdwp.eos import (
 )
 from vdwp.equilibrium import (
     BoundaryState,
+    CoexistenceBand,
     CoexistenceResult,
     HydrateSystem,
     IsothermalSlice,
     QuadruplePoint,
     RidgePoint,
+    StructuralTransitionPoint,
     compute_binary_three_phase_ridge,
     compute_single_coexistence,
     extract_binary_isothermal_domains,
@@ -29,6 +32,8 @@ from vdwp.equilibrium import (
     solve_dissociation_temperature,
     solve_gas_rich_boundary,
     solve_water_rich_boundary,
+    tieline_curve_z2r,
+    trace_structural_transitions,
 )
 from vdwp.ljd import (
     cage_free_energy,
@@ -40,10 +45,17 @@ from vdwp.ljd import (
 from vdwp.models import (
     CO2_PP72,
     ETHANE_PP72,
+    ETHANE_SK08,
     METHANE_PP72,
+    METHANE_SK08,
     PROPANE_PP72,
+    PROPANE_SK08,
     SH_MS94,
+    SHELLS_SI_3SHELL,
+    SHELLS_SII_3SHELL,
+    SI_3SHELL_SK08,
     SI_PP72,
+    SII_3SHELL_SK08,
     SII_PP72,
     CageId,
     GuestParams,
@@ -130,9 +142,16 @@ __all__ = [
     "ETHANE_PP72",
     "PROPANE_PP72",
     "CO2_PP72",
+    "METHANE_SK08",
+    "ETHANE_SK08",
+    "PROPANE_SK08",
     "SI_PP72",
     "SII_PP72",
     "SH_MS94",
+    "SHELLS_SI_3SHELL",
+    "SHELLS_SII_3SHELL",
+    "SI_3SHELL_SK08",
+    "SII_3SHELL_SK08",
     # LJD cell potentials
     "cellpotential",
     "cage_free_energy",
@@ -140,6 +159,7 @@ __all__ = [
     "langmuir_constant",
     "langmuir_constant_multishell",
     # Equations of state
+    "VLEPinch",
     "FluidCurve",
     "pr_eos_pure",
     "pr_eos_mixture",
@@ -157,8 +177,11 @@ __all__ = [
     "CoexistenceResult",
     "RidgePoint",
     "QuadruplePoint",
+    "CoexistenceBand",
+    "StructuralTransitionPoint",
     "IsothermalSlice",
     "HydrateSystem",
+    "tieline_curve_z2r",
     "solve_water_rich_boundary",
     "solve_gas_rich_boundary",
     "compute_single_coexistence",
@@ -166,6 +189,7 @@ __all__ = [
     "solve_dissociation_pressure",
     "compute_binary_three_phase_ridge",
     "extract_binary_isothermal_domains",
+    "trace_structural_transitions",
     # Legacy helpers
     "drawLine",
     "derivatives",

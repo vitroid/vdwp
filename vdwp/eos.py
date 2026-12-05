@@ -15,6 +15,16 @@ Float64Array = NDArray[np.float64]
 
 
 @dataclass(frozen=True)
+class VLEPinch:
+    """Two-phase vapor--liquid equilibrium pinch point on ``C_F(T, P)``."""
+
+    f1_Pa: float        # Component-1 equilibrium fugacity [Pa]
+    f2_Pa: float        # Component-2 equilibrium fugacity [Pa]
+    y2_vapor: float     # Guest-2 mole fraction in the vapor (lower-y2) branch
+    y2_liquid: float    # Guest-2 mole fraction in the liquid (higher-y2) branch
+
+
+@dataclass(frozen=True)
 class FluidCurve:
     """Thermodynamically stable binary fluid fugacity locus ``C_F(T, P)`` in ``(f_1, f_2)``."""
 
@@ -24,6 +34,22 @@ class FluidCurve:
     theta: Float64Array     # Polar angle atan2(f2, f1) in [0, pi/2] (non-decreasing)
     radius: Float64Array    # Polar radius sqrt(f1^2 + f2^2) [Pa]
     has_vle: bool           # True if a fluid V + L_HC split was clipped via convex hull
+
+    @property
+    def vle_pinch(self) -> VLEPinch | None:
+        """Primary VLE pinch corner on ``C_F(T, P)``, or ``None`` if no fluid VLE split."""
+        if not self.has_vle or len(self.y2) < 2:
+            return None
+        dy = np.diff(self.y2)
+        idx = int(np.argmax(dy))
+        if float(dy[idx]) < 0.02:
+            return None
+        return VLEPinch(
+            f1_Pa=0.5 * float(self.f1[idx] + self.f1[idx + 1]),
+            f2_Pa=0.5 * float(self.f2[idx] + self.f2[idx + 1]),
+            y2_vapor=float(self.y2[idx]),
+            y2_liquid=float(self.y2[idx + 1]),
+        )
 
     def fugacity_at_y2(self, y2: float) -> tuple[float, float]:
         """Equilibrium fluid fugacities ``(f1, f2)`` [Pa] at overall fluid mole fraction ``y2``.
@@ -225,6 +251,7 @@ def compute_binary_fluid_curve(
 
 
 __all__ = [
+    "VLEPinch",
     "FluidCurve",
     "pr_eos_mixture",
     "pr_eos_pure",
