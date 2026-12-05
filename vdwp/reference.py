@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 import numpy as np
+from scipy.optimize import brentq
 
 from vdwp import physconst as pc
 from vdwp.models import SI_PP72, StructureParams
 
 T0_REF: float = 273.15
+WaterPhase = Literal["liquid", "ice", "auto"]
 
 
 def delta_mu_beta_L(
@@ -74,8 +78,84 @@ def delta_mu_beta_ice(
     return float(dmu_over_RT * R * T)
 
 
+def delta_mu_beta_water(
+    T: float,
+    P_Pa: float,
+    structure: StructureParams = SI_PP72,
+    water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
+) -> float:
+    """Chemical potential difference ``mu_w^beta - mu_w^W`` [kJ/mol] for a chosen water phase.
+
+    When ``water_phase="auto"``, selects the thermodynamically stable pure water phase
+    ``W in {L_w, I_h}`` via ``max(Delta mu_w^(beta - L), Delta mu_w^(beta - ice))``,
+    automatically switching at the pressure-dependent ice melting point ``T_ice(P, a_w)``.
+
+    Args:
+        T: Temperature [K].
+        P_Pa: Pressure [Pa].
+        structure: Empty-hydrate reference parameters.
+        water_activity: Liquid water activity ``a_w`` (default ``1.0``).
+        water_phase: ``"auto"`` (stable phase), ``"liquid"`` (liquid/supercooled water),
+            or ``"ice"`` (ice Ih).
+
+    Returns:
+        ``Delta mu_w^(beta - W)(T, P)`` [kJ/mol].
+    """
+    if water_phase == "liquid":
+        return delta_mu_beta_L(T, P_Pa, structure, water_activity=water_activity)
+    if water_phase == "ice":
+        return delta_mu_beta_ice(T, P_Pa, structure)
+    if water_phase == "auto":
+        return max(
+            delta_mu_beta_L(T, P_Pa, structure, water_activity=water_activity),
+            delta_mu_beta_ice(T, P_Pa, structure),
+        )
+    raise ValueError(
+        f"Unknown water_phase {water_phase!r}; expected 'auto', 'liquid', or 'ice'."
+    )
+
+
+def active_water_phase(
+    T: float,
+    P_Pa: float,
+    structure: StructureParams = SI_PP72,
+    water_activity: float = 1.0,
+) -> Literal["liquid", "ice"]:
+    """Return the thermodynamically stable pure water phase (``'liquid'`` or ``'ice'``) at ``(T, P)``."""
+    dmu_L = delta_mu_beta_L(T, P_Pa, structure, water_activity=water_activity)
+    dmu_ice = delta_mu_beta_ice(T, P_Pa, structure)
+    return "ice" if dmu_ice >= dmu_L else "liquid"
+
+
+def ice_melting_temperature(
+    P_Pa: float,
+    structure: StructureParams = SI_PP72,
+    water_activity: float = 1.0,
+    T_min: float = 200.0,
+    T_max: float = 280.0,
+) -> float:
+    """Solve for the ice Ih--liquid water melting temperature ``T_ice(P, a_w)`` [K].
+
+    Finds the temperature where ``Delta mu_w^(beta - L) == Delta mu_w^(beta - ice)``,
+    which is independent of ``dmu0`` and ``dh0_ice`` and depends only on the water
+    fusion enthalpy, heat-capacity difference, volume change ``V_ice - V_L``, and ``a_w``.
+    """
+
+    def diff(T: float) -> float:
+        return delta_mu_beta_L(
+            T, P_Pa, structure, water_activity=water_activity
+        ) - delta_mu_beta_ice(T, P_Pa, structure)
+
+    return float(brentq(diff, T_min, T_max, xtol=1e-10, rtol=1e-12))
+
+
 __all__ = [
     "T0_REF",
+    "WaterPhase",
     "delta_mu_beta_L",
     "delta_mu_beta_ice",
+    "delta_mu_beta_water",
+    "active_water_phase",
+    "ice_melting_temperature",
 ]

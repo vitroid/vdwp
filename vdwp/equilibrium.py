@@ -9,7 +9,8 @@ and empty-hydrate reference thermodynamics (``vdwp.reference``).
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from typing import Literal
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -24,7 +25,11 @@ from vdwp.eos import (
 )
 from vdwp.ljd import cage_free_energy_multishell
 from vdwp.models import CageId, GuestParams, SI_PP72, SII_PP72, StructureParams
-from vdwp.reference import delta_mu_beta_L
+from vdwp.reference import (
+    WaterPhase,
+    active_water_phase,
+    delta_mu_beta_water,
+)
 
 Float64Array = NDArray[np.float64]
 
@@ -49,11 +54,17 @@ class CoexistenceResult:
     T: float
     P_Pa: float
     stable: bool
-    delta_mu_beta_L: float              # Delta mu_w^(beta - L) [kJ/mol]
+    delta_mu_beta_L: float              # Delta mu_w^(beta - W) [kJ/mol] (W = water_phase)
     phi: float                          # Gas fugacity coefficient [-]
     Z: float                            # Gas compressibility factor [-]
-    water_rich: BoundaryState           # Lower bound r_min (L_w + H coexistence)
+    water_rich: BoundaryState           # Lower bound r_min (W + H coexistence)
     gas_rich: BoundaryState             # Upper bound r_max (H + V coexistence)
+    water_phase: Literal["liquid", "ice"] = "liquid"
+
+    @property
+    def delta_mu_beta_W(self) -> float:
+        """Empty-hydrate reference potential ``Delta mu_w^(beta - W)`` [kJ/mol]."""
+        return self.delta_mu_beta_L
 
     @property
     def width(self) -> float:
@@ -112,13 +123,18 @@ class IsothermalSlice:
     loops_r: dict[str, list[Float64Array]]              # {struct: [closed (K, 2) polygon loops]}
     tielines_f: list[tuple[float, float]]               # [(f1, f2) [Pa] on sI-sII boundary]
     tielines_r: list[tuple[tuple[float, float], tuple[float, float]]]
+    water_phase: Literal["liquid", "ice"] = "liquid"
+    water_rich_transitions: tuple[tuple[float, float], ...] = ()
+    fluid_rich_transitions: tuple[tuple[float, float], ...] = ()
+    loops_f: dict[str, list[Float64Array]] = field(default_factory=dict)
 
 
 class HydrateSystem:
     """Precomputed Langmuir constants and reference potentials for arbitrary guests & structures.
 
     Supports any number ``M >= 1`` of guest species and any collection of hydrate
-    crystal structures (1-shell or multi-shell).
+    crystal structures (1-shell or multi-shell), in liquid water, ice Ih, or
+    automatic phase-switching (``water_phase="auto"``) mode.
     """
 
     def __init__(
@@ -129,6 +145,7 @@ class HydrateSystem:
         structures: Sequence[StructureParams],
         n_grid: int = 500,
         water_activity: float = 1.0,
+        water_phase: WaterPhase = "auto",
     ) -> None:
         self.T: float = float(T)
         self.P_Pa: float = float(P_Pa)
@@ -136,14 +153,31 @@ class HydrateSystem:
         self.structures: dict[str, StructureParams] = {s.name: s for s in structures}
         self.RT: float = pc.NkB * self.T
         self.beta: float = 1.0 / self.RT
+        self.water_phase: WaterPhase = water_phase
+        if water_phase == "auto":
+            ref_struct = structures[0] if structures else SI_PP72
+            self.active_water_phase: Literal["liquid", "ice"] = active_water_phase(
+                self.T, self.P_Pa, ref_struct, water_activity=water_activity
+            )
+        elif water_phase in ("liquid", "ice"):
+            self.active_water_phase = water_phase
+        else:
+            raise ValueError(
+                f"Unknown water_phase {water_phase!r}; expected 'auto', 'liquid', or 'ice'."
+            )
 
-        self.dmu_bL: dict[str, float] = {}
+        self.dmu_bW: dict[str, float] = {}
+        self.dmu_bL: dict[str, float] = self.dmu_bW  # Backward-compatible alias
         self.f_cages: dict[str, dict[CageId, Float64Array]] = {}
         self.langmuir: dict[str, dict[CageId, Float64Array]] = {}
 
         for s in structures:
-            self.dmu_bL[s.name] = delta_mu_beta_L(
-                self.T, self.P_Pa, s, water_activity=water_activity
+            self.dmu_bW[s.name] = delta_mu_beta_water(
+                self.T,
+                self.P_Pa,
+                s,
+                water_activity=water_activity,
+                water_phase=water_phase,
             )
             self.f_cages[s.name] = {}
             self.langmuir[s.name] = {}
@@ -189,9 +223,9 @@ class HydrateSystem:
     def phi_w(
         self, sname: str, fugacities: Sequence[ArrayLike]
     ) -> float | Float64Array:
-        """Water chemical potential relative to liquid water ``Phi = mu_w^alpha - mu_w^L`` [kJ/mol]."""
+        """Water chemical potential relative to pure water/ice ``Phi = mu_w^alpha - mu_w^W`` [kJ/mol]."""
         dmu = self.delta_mu_H(sname, fugacities)
-        val = self.dmu_bL[sname] + dmu
+        val = self.dmu_bW[sname] + dmu
         return float(val) if np.ndim(val) == 0 else np.asarray(val, dtype=np.float64)
 
     def occupancies(
@@ -292,10 +326,17 @@ def solve_water_rich_boundary(
     structure: StructureParams = SI_PP72,
     n_grid: int = 500,
     water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> BoundaryState:
-    """Solve the single-component water-rich (``L_w + H``) lower composition boundary."""
+    """Solve the single-component water/ice-rich (``W + H``) lower composition boundary."""
     sys = HydrateSystem(
-        T, P_Pa, [guest], [structure], n_grid=n_grid, water_activity=water_activity
+        T,
+        P_Pa,
+        [guest],
+        [structure],
+        n_grid=n_grid,
+        water_activity=water_activity,
+        water_phase=water_phase,
     )
     f_min = sys.solve_s_water_rich(structure.name, [1.0])
     return _build_single_boundary(sys, structure.name, f_min)
@@ -309,10 +350,17 @@ def solve_gas_rich_boundary(
     use_eos: bool = True,
     n_grid: int = 500,
     water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> tuple[BoundaryState, float, float]:
     """Evaluate the single-component gas-rich (``H + V``) upper boundary ``(state, phi, Z)``."""
     sys = HydrateSystem(
-        T, P_Pa, [guest], [structure], n_grid=n_grid, water_activity=water_activity
+        T,
+        P_Pa,
+        [guest],
+        [structure],
+        n_grid=n_grid,
+        water_activity=water_activity,
+        water_phase=water_phase,
     )
     f_g, phi, Z = gas_fugacity_pure(T, P_Pa, guest, use_eos=use_eos)
     return _build_single_boundary(sys, structure.name, f_g), phi, Z
@@ -326,10 +374,17 @@ def compute_single_coexistence(
     use_eos: bool = True,
     n_grid: int = 500,
     water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> CoexistenceResult:
-    """Compute both water-rich and gas-rich hydrate boundaries for a single guest at ``(T, P)``."""
+    """Compute both water/ice-rich and gas-rich hydrate boundaries for a single guest at ``(T, P)``."""
     sys = HydrateSystem(
-        T, P_Pa, [guest], [structure], n_grid=n_grid, water_activity=water_activity
+        T,
+        P_Pa,
+        [guest],
+        [structure],
+        n_grid=n_grid,
+        water_activity=water_activity,
+        water_phase=water_phase,
     )
     f_min = sys.solve_s_water_rich(structure.name, [1.0])
     f_g, phi, Z = gas_fugacity_pure(T, P_Pa, guest, use_eos=use_eos)
@@ -339,11 +394,12 @@ def compute_single_coexistence(
         T=float(T),
         P_Pa=float(P_Pa),
         stable=water_rich.fugacity_Pa <= gas_rich.fugacity_Pa * (1.0 + 1e-12),
-        delta_mu_beta_L=sys.dmu_bL[structure.name],
+        delta_mu_beta_L=sys.dmu_bW[structure.name],
         phi=phi,
         Z=Z,
         water_rich=water_rich,
         gas_rich=gas_rich,
+        water_phase=sys.active_water_phase,
     )
 
 
@@ -352,16 +408,23 @@ def solve_dissociation_temperature(
     guest: GuestParams,
     structure: StructureParams = SI_PP72,
     use_eos: bool = True,
-    T_min: float = 250.0,
+    T_min: float = 200.0,
     T_max: float = 330.0,
     n_grid: int = 500,
     water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> float:
-    """Solve for the 3-phase (``L_w + H + V``) dissociation temperature ``T_diss(P)`` [K]."""
+    """Solve for the 3-phase (``W + H + V``) dissociation temperature ``T_diss(P)`` [K]."""
 
     def res(T: float) -> float:
         sys = HydrateSystem(
-            T, P_Pa, [guest], [structure], n_grid=n_grid, water_activity=water_activity
+            T,
+            P_Pa,
+            [guest],
+            [structure],
+            n_grid=n_grid,
+            water_activity=water_activity,
+            water_phase=water_phase,
         )
         f_g, _, _ = gas_fugacity_pure(T, P_Pa, guest, use_eos=use_eos)
         return float(sys.phi_w(structure.name, [f_g]))
@@ -378,12 +441,19 @@ def solve_dissociation_pressure(
     P_max: float = 5.0e7,
     n_grid: int = 500,
     water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> float:
-    """Solve for the 3-phase (``L_w + H + V``) dissociation pressure ``P_diss(T)`` [Pa]."""
+    """Solve for the 3-phase (``W + H + V``) dissociation pressure ``P_diss(T)`` [Pa]."""
 
     def res(P_val: float) -> float:
         sys = HydrateSystem(
-            T, P_val, [guest], [structure], n_grid=n_grid, water_activity=water_activity
+            T,
+            P_val,
+            [guest],
+            [structure],
+            n_grid=n_grid,
+            water_activity=water_activity,
+            water_phase=water_phase,
         )
         f_g, _, _ = gas_fugacity_pure(T, P_val, guest, use_eos=use_eos)
         return float(sys.phi_w(structure.name, [f_g]))
@@ -403,11 +473,16 @@ def compute_binary_three_phase_ridge(
     use_eos: bool = True,
     kij: ArrayLike | None = None,
     n_y: int = 120,
-    T_min: float = 250.0,
+    T_min: float = 200.0,
     T_max: float = 320.0,
     n_grid: int = 500,
+    water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> tuple[dict[str, list[RidgePoint]], list[QuadruplePoint]]:
     """Compute 3-phase dissociation ridges across ``y_2 in [0, 1]`` and locate 4-phase transitions.
+
+    If a structure cannot stabilize at a given ``y_2`` even at ``T_min`` (e.g. sI in pure
+    propane), its ``RidgePoint`` is recorded with ``T_diss = nan``.
 
     Args:
         P_Pa: Fixed pressure [Pa].
@@ -419,6 +494,8 @@ def compute_binary_three_phase_ridge(
         n_y: Number of interior mole-fraction grid points.
         T_min, T_max: Temperature bracket [K] for root finding.
         n_grid: Radial LJD quadrature points.
+        water_activity: Liquid water activity ``a_w`` (default ``1.0``).
+        water_phase: ``"auto"``, ``"liquid"``, or ``"ice"``.
 
     Returns:
         ``(ridges_by_structure, quadruple_points)``.
@@ -429,7 +506,7 @@ def compute_binary_three_phase_ridge(
     y2_grid = np.unique(
         np.concatenate([
             np.array([0.0]),
-            np.geomspace(1e-4, 0.05, 35),
+            np.geomspace(1e-5, 0.05, 45),
             np.linspace(0.05, 1.0, n_y),
         ])
     )
@@ -450,12 +527,43 @@ def compute_binary_three_phase_ridge(
         pt_map: dict[str, RidgePoint] = {}
         for s in structures:
             def res(T: float) -> float:
-                sys = HydrateSystem(T, P_Pa, guests, [s], n_grid=n_grid)
+                sys = HydrateSystem(
+                    T,
+                    P_Pa,
+                    guests,
+                    [s],
+                    n_grid=n_grid,
+                    water_activity=water_activity,
+                    water_phase=water_phase,
+                )
                 f1, f2 = get_fluid_f(T, y2)
                 return float(sys.phi_w(s.name, [f1, f2]))
 
+            r_lo = res(T_min)
+            r_hi = res(T_max)
+            if r_lo * r_hi > 0.0:
+                t_map[s.name] = float("nan")
+                pt_map[s.name] = RidgePoint(
+                    y2_gas=float(y2),
+                    T_diss=float("nan"),
+                    structure=s.name,
+                    f1_Pa=float("nan"),
+                    f2_Pa=float("nan"),
+                    r1=float("nan"),
+                    r2=float("nan"),
+                )
+                continue
+
             Td = float(brentq(res, T_min, T_max, xtol=1e-6, rtol=1e-8))
-            sys = HydrateSystem(Td, P_Pa, guests, [s], n_grid=n_grid)
+            sys = HydrateSystem(
+                Td,
+                P_Pa,
+                guests,
+                [s],
+                n_grid=n_grid,
+                water_activity=water_activity,
+                water_phase=water_phase,
+            )
             f1, f2 = get_fluid_f(Td, y2)
             r1, r2 = sys.composition(s.name, [f1, f2])
             t_map[s.name] = Td
@@ -483,7 +591,10 @@ def compute_binary_three_phase_ridge(
         sA, sB = structures[0].name, structures[1].name
         diffs = [t_series[sB][i] - t_series[sA][i] for i in range(len(y2_grid))]
         for i in range(len(y2_grid) - 1):
-            if diffs[i] * diffs[i + 1] <= 0.0 and diffs[i] != diffs[i + 1]:
+            d0, d1 = diffs[i], diffs[i + 1]
+            if not (np.isfinite(d0) and np.isfinite(d1)):
+                continue
+            if d0 * d1 <= 0.0 and d0 != d1:
                 def diff_fn(y2_val: float) -> float:
                     tm, _ = solve_at_y2(y2_val)
                     return tm[sB] - tm[sA]
@@ -491,7 +602,7 @@ def compute_binary_three_phase_ridge(
                 y2_q = float(brentq(diff_fn, float(y2_grid[i]), float(y2_grid[i + 1]), xtol=1e-9))
                 tm, pm = solve_at_y2(y2_q)
                 pA, pB = pm[sA], pm[sB]
-                direction = f"{sA} -> {sB}" if diffs[i + 1] > diffs[i] else f"{sB} -> {sA}"
+                direction = f"{sA} -> {sB}" if d1 > d0 else f"{sB} -> {sA}"
                 quads.append(
                     QuadruplePoint(
                         label=f"Q_{len(quads) + 1} ({direction})",
@@ -518,11 +629,15 @@ def extract_binary_isothermal_domains(
     n_theta: int = 320,
     n_s: int = 90,
     n_grid: int = 500,
+    water_activity: float = 1.0,
+    water_phase: WaterPhase = "auto",
 ) -> IsothermalSlice:
     """Compute the exact isothermal cross-section of a binary-guest hydrate at ``(T, P)``.
 
     Evaluates single-phase stability domains and closed composition polygons for
-    two competing structures (e.g. ``sI`` and ``sII``), plus exact two-phase tie-lines.
+    two competing structures (e.g. ``sI`` and ``sII``), exact 3-phase structural
+    transition vertices (``W + sI + sII`` and ``sI + sII + F``), and dense two-phase
+    ``sI + sII`` tie-lines.
 
     Args:
         T: Temperature [K].
@@ -534,25 +649,110 @@ def extract_binary_isothermal_domains(
         n_theta: Number of uniform polar rays in ``(f_1, f_2)`` space.
         n_s: Radial sample points per ray inside each stable domain.
         n_grid: Radial LJD quadrature points.
+        water_activity: Liquid water activity ``a_w`` (default ``1.0``).
+        water_phase: ``"auto"``, ``"liquid"``, or ``"ice"``.
 
     Returns:
-        ``IsothermalSlice`` containing fluid boundary, water-rich boundaries,
-        single-phase point clouds/polygons, and structure-coexistence tie-lines.
+        ``IsothermalSlice`` containing fluid boundary, water/ice-rich boundaries,
+        single-phase point clouds/polygons, 3-phase transition vertices, and tie-lines.
     """
     if len(guests) != 2 or len(structures) != 2:
         raise ValueError("extract_binary_isothermal_domains expects 2 guests and 2 structures.")
 
     sA, sB = structures[0].name, structures[1].name
-    sys = HydrateSystem(T, P_Pa, guests, structures, n_grid=n_grid)
+    sys = HydrateSystem(
+        T,
+        P_Pa,
+        guests,
+        structures,
+        n_grid=n_grid,
+        water_activity=water_activity,
+        water_phase=water_phase,
+    )
     fc = compute_binary_fluid_curve(T, P_Pa, guests, use_eos=use_eos, kij=kij)
 
-    thetas = np.unique(
+    extra_thetas: list[float] = []
+    if fc.has_vle:
+        # Include exact VLE pinch angle(s) where y2 jumps across the clipped dome
+        dy = np.diff(fc.y2)
+        for idx_j in np.where(dy > 0.02)[0]:
+            extra_thetas.append(float(fc.theta[idx_j]))
+            extra_thetas.append(float(fc.theta[idx_j + 1]))
+
+    base_thetas = np.unique(
         np.concatenate([
             np.array([0.0]),
             np.geomspace(1e-5, 0.08, 90),
-            np.linspace(0.08, 0.5 * np.pi, n_theta),
+            np.linspace(0.08, 0.5 * np.pi - 0.08, n_theta),
+            0.5 * np.pi - np.geomspace(1e-5, 0.08, 30),
+            np.array([0.5 * np.pi]),
+            np.array(extra_thetas, dtype=np.float64),
         ])
     )
+
+    def _s_w_pair(th: float) -> tuple[float, float]:
+        ct, st = float(np.cos(th)), float(np.sin(th))
+        return (
+            sys.solve_s_water_rich(sA, [ct, st]),
+            sys.solve_s_water_rich(sB, [ct, st]),
+        )
+
+    def _phi_f_diff(th: float) -> float:
+        sf = float(fc.s_max(th))
+        ct, st = float(np.cos(th)), float(np.sin(th))
+        return float(sys.phi_w(sB, [sf * ct, sf * st])) - float(
+            sys.phi_w(sA, [sf * ct, sf * st])
+        )
+
+    # Locate exact 3-phase structural transition angles on W+H and H+F boundaries
+    sW_base_A = np.array([sys.solve_s_water_rich(sA, [float(np.cos(t)), float(np.sin(t))]) for t in base_thetas])
+    sW_base_B = np.array([sys.solve_s_water_rich(sB, [float(np.cos(t)), float(np.sin(t))]) for t in base_thetas])
+    sF_base = fc.s_max(base_thetas)
+    dF_base = np.asarray(
+        sys.phi_w(sB, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)])
+    ) - np.asarray(
+        sys.phi_w(sA, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)])
+    )
+
+    water_rich_transitions: list[tuple[float, float]] = []
+    fluid_rich_transitions: list[tuple[float, float]] = []
+    refined_thetas: list[float] = []
+
+    dW_base = sW_base_B - sW_base_A
+    for i in range(len(base_thetas) - 1):
+        if np.isfinite(dW_base[i]) and np.isfinite(dW_base[i + 1]):
+            if dW_base[i] * dW_base[i + 1] <= 0.0 and dW_base[i] != dW_base[i + 1]:
+                def _diff_w(th_val: float) -> float:
+                    sa, sb = _s_w_pair(th_val)
+                    return sb - sa
+
+                th_w = float(brentq(_diff_w, float(base_thetas[i]), float(base_thetas[i + 1]), xtol=1e-11))
+                sa_w, _ = _s_w_pair(th_w)
+                if sa_w <= float(fc.s_max(th_w)) * (1.0 + 1e-9):
+                    water_rich_transitions.append((sa_w * float(np.cos(th_w)), sa_w * float(np.sin(th_w))))
+                    refined_thetas.extend([max(0.0, th_w - 1e-7), th_w, min(0.5 * np.pi, th_w + 1e-7)])
+
+        if np.isfinite(dF_base[i]) and np.isfinite(dF_base[i + 1]):
+            if dF_base[i] * dF_base[i + 1] <= 0.0 and dF_base[i] != dF_base[i + 1]:
+                th_f = float(brentq(_phi_f_diff, float(base_thetas[i]), float(base_thetas[i + 1]), xtol=1e-11))
+                sf_f = float(fc.s_max(th_f))
+                f1_f, f2_f = sf_f * float(np.cos(th_f)), sf_f * float(np.sin(th_f))
+                if float(sys.phi_w(sA, [f1_f, f2_f])) <= 1e-7:
+                    fluid_rich_transitions.append((f1_f, f2_f))
+                    refined_thetas.extend([max(0.0, th_f - 1e-7), th_f, min(0.5 * np.pi, th_f + 1e-7)])
+
+    # Add fine angular samples between each water-rich / fluid-rich transition pair
+    for f1_w, f2_w in water_rich_transitions:
+        th_w = float(np.arctan2(f2_w, f1_w))
+        if fluid_rich_transitions:
+            th_f = min(
+                (float(np.arctan2(y, x)) for x, y in fluid_rich_transitions),
+                key=lambda t: abs(t - th_w),
+            )
+            if abs(th_f - th_w) > 1e-6:
+                refined_thetas.extend(np.linspace(th_w, th_f, 18).tolist())
+
+    thetas = np.unique(np.concatenate([base_thetas, np.array(refined_thetas, dtype=np.float64)]))
     s_F = fc.s_max(thetas)
     s_W_map: dict[str, Float64Array] = {
         s.name: np.array(
@@ -616,6 +816,46 @@ def extract_binary_isothermal_domains(
         intervals[sA].append(seg_for[sA])
         intervals[sB].append(seg_for[sB])
 
+    # Augment tie-lines by sweeping radius s between exact W+sI+sII and sI+sII+F vertices
+    # so even nearly-radial coexistence curves are densely sampled.
+    if water_rich_transitions and fluid_rich_transitions:
+        dense_tl_f: list[tuple[float, float]] = []
+        dense_tl_r: list[tuple[tuple[float, float], tuple[float, float]]] = []
+        for f1_w, f2_w in water_rich_transitions:
+            s_start = float(np.hypot(f1_w, f2_w))
+            th_start = float(np.arctan2(f2_w, f1_w))
+            f1_f, f2_f = min(
+                fluid_rich_transitions,
+                key=lambda pt: abs(float(np.arctan2(pt[1], pt[0])) - th_start),
+            )
+            s_end = float(np.hypot(f1_f, f2_f))
+            th_end = float(np.arctan2(f2_f, f1_f))
+            if s_end <= s_start:
+                continue
+            th_lo = max(0.0, min(th_start, th_end) - 0.05)
+            th_hi = min(0.5 * np.pi, max(th_start, th_end) + 0.05)
+            for s_cur in np.linspace(s_start, s_end, 25):
+                def _diff_th(th_val: float) -> float:
+                    return float(
+                        sys.phi_w(sB, [s_cur * float(np.cos(th_val)), s_cur * float(np.sin(th_val))])
+                    ) - float(
+                        sys.phi_w(sA, [s_cur * float(np.cos(th_val)), s_cur * float(np.sin(th_val))])
+                    )
+
+                d_a, d_b = _diff_th(th_lo), _diff_th(th_hi)
+                if d_a * d_b <= 0.0 and d_a != d_b:
+                    th_c = float(brentq(_diff_th, th_lo, th_hi, xtol=1e-10))
+                    f1c, f2c = float(s_cur * np.cos(th_c)), float(s_cur * np.sin(th_c))
+                    if s_cur <= float(fc.s_max(th_c)) * (1.0 + 1e-6) and float(sys.phi_w(sA, [f1c, f2c])) <= 1e-5:
+                        dense_tl_f.append((f1c, f2c))
+                        r1_A, r2_A = sys.composition(sA, [f1c, f2c])
+                        r1_B, r2_B = sys.composition(sB, [f1c, f2c])
+                        dense_tl_r.append(((float(r1_A), float(r2_A)), (float(r1_B), float(r2_B))))
+        if len(dense_tl_f) >= len(tielines_f):
+            tielines_f = dense_tl_f
+            tielines_r = dense_tl_r
+
+    loops_f: dict[str, list[Float64Array]] = {sA: [], sB: []}
     loops_r: dict[str, list[Float64Array]] = {sA: [], sB: []}
     for sname in (sA, sB):
         segs = intervals[sname]
@@ -642,6 +882,7 @@ def extract_binary_isothermal_domains(
                 hi_f2.append(b_e * st)
             loop_f1 = np.concatenate([lo_f1, hi_f1[::-1], [lo_f1[0]]])
             loop_f2 = np.concatenate([lo_f2, hi_f2[::-1], [lo_f2[0]]])
+            loops_f[sname].append(np.column_stack([loop_f1, loop_f2]))
             lr1, lr2 = sys.composition(sname, [loop_f1, loop_f2])
             loops_r[sname].append(np.column_stack([lr1, lr2]))
 
@@ -664,6 +905,10 @@ def extract_binary_isothermal_domains(
         loops_r=loops_r,
         tielines_f=tielines_f,
         tielines_r=tielines_r,
+        water_phase=sys.active_water_phase,
+        water_rich_transitions=tuple(water_rich_transitions),
+        fluid_rich_transitions=tuple(fluid_rich_transitions),
+        loops_f=loops_f,
     )
 
 

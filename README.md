@@ -6,7 +6,7 @@ A typed Python library for **van der Waals–Platteeuw (vdWP)** statistical ther
 
 - **Kihara / Lennard-Jones–Devonshire (LJD) cell potentials** (`vdwp.ljd`): 1-shell and multi-shell spherical cell potentials, overflow-safe cage free-energy integration, and Langmuir adsorption constants.
 - **Equations of state** (`vdwp.eos`): ideal gas and multicomponent Peng–Robinson EOS with lower-convex-hull vapor–liquid equilibrium (VLE) loop removal for binary fluid mixtures.
-- **Empty-hydrate reference thermodynamics** (`vdwp.reference`): analytic Parrish–Prausnitz / Holder integrals for liquid water ($\Delta\mu_w^{\beta - L}$) and ice ($\Delta\mu_w^{\beta - \mathrm{ice}}$).
+- **Empty-hydrate reference thermodynamics** (`vdwp.reference`): analytic Parrish–Prausnitz / Holder integrals for liquid water ($\Delta\mu_w^{\beta - L}$) and ice ($\Delta\mu_w^{\beta - \mathrm{ice}}$), automatic stable water-phase switching (`water_phase="auto"`), and ice melting temperature $T_{\mathrm{ice}}(P)$.
 - **Phase equilibrium & coexistence solvers** (`vdwp.equilibrium`):
   - Generic `HydrateSystem` supporting arbitrary guest mixtures and crystal structures (sI, sII, sH, 1-shell or multi-shell).
   - Single-component water-rich ($L_w + H$) and gas-rich ($H + V$) coexistence composition bounds, dissociation temperature $T_{\mathrm{diss}}(P)$, and dissociation pressure $P_{\mathrm{diss}}(T)$.
@@ -86,4 +86,4 @@ pytest
 ## Related Paper Repositories
 
 - **MT2022**: Matsumoto, M. & Tanaka, H. *Structure Selectivity of Mixed Gas Hydrates and Group 14 Clathrates*. Energy Fuels 36, 10667–10674 (2022). https://github.com/vitroid/MT2022
-- **M2026**: Coexistence composition bounds and 3D sI/sII phase diagrams of mixed-gas hydrates (maintained in a separate repository using `vdwp`).
+- **M2026**: Matsumoto, M. *Grand-Potential Formulation of Phase Diagrams and sI/sII Coexistence in Mixed-Gas Clathrate Hydrates*. ChemRxiv (2026). https://chemrxiv.org/doc/2c978728-ede3-4117-8b7b-ac4b50a60ba8 | https://github.com/vitroid/M2026

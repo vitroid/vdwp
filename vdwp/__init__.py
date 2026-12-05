@@ -49,7 +49,14 @@ from vdwp.models import (
     GuestParams,
     StructureParams,
 )
-from vdwp.reference import delta_mu_beta_L, delta_mu_beta_ice
+from vdwp.reference import (
+    WaterPhase,
+    active_water_phase,
+    delta_mu_beta_L,
+    delta_mu_beta_ice,
+    delta_mu_beta_water,
+    ice_melting_temperature,
+)
 
 
 def drawLine(
@@ -139,8 +146,12 @@ __all__ = [
     "gas_fugacity_pure",
     "compute_binary_fluid_curve",
     # Reference thermodynamics
+    "WaterPhase",
     "delta_mu_beta_L",
     "delta_mu_beta_ice",
+    "delta_mu_beta_water",
+    "active_water_phase",
+    "ice_melting_temperature",
     # Equilibrium & coexistence solvers
     "BoundaryState",
     "CoexistenceResult",

@@ -210,6 +210,64 @@ class TestLegacyVdWPAndEquilibrium(unittest.TestCase):
             self.assertAlmostEqual(p1, p2, places=4)
             self.assertLessEqual(p1, 1e-4)
 
+    def test_water_phase_auto_and_ice_melting_temperature(self) -> None:
+        P0 = 0.0
+        T_m0 = reference.ice_melting_temperature(P0, models.SI_PP72)
+        self.assertAlmostEqual(T_m0, 273.15, places=6)
+
+        P50 = 50.0 * pc.ATM_TO_PA
+        T_m_sI = reference.ice_melting_temperature(P50, models.SI_PP72)
+        T_m_sII = reference.ice_melting_temperature(P50, models.SII_PP72)
+        # Melting temperature is structure-independent and depressed by ~0.37 K at 50 atm
+        self.assertAlmostEqual(T_m_sI, T_m_sII, places=8)
+        self.assertLess(T_m_sI, 273.15)
+        self.assertGreater(T_m_sI, 272.5)
+
+        # Above T_ice(P): auto == liquid; below T_ice(P): auto == ice > liquid
+        res_above = equilibrium.compute_single_coexistence(
+            274.0, P50, models.METHANE_PP72, models.SI_PP72, water_phase="auto"
+        )
+        res_above_L = equilibrium.compute_single_coexistence(
+            274.0, P50, models.METHANE_PP72, models.SI_PP72, water_phase="liquid"
+        )
+        self.assertEqual(res_above.water_phase, "liquid")
+        self.assertAlmostEqual(res_above.water_rich.ratio, res_above_L.water_rich.ratio, places=12)
+
+        res_below = equilibrium.compute_single_coexistence(
+            260.0, P50, models.METHANE_PP72, models.SI_PP72, water_phase="auto"
+        )
+        res_below_ice = equilibrium.compute_single_coexistence(
+            260.0, P50, models.METHANE_PP72, models.SI_PP72, water_phase="ice"
+        )
+        res_below_L = equilibrium.compute_single_coexistence(
+            260.0, P50, models.METHANE_PP72, models.SI_PP72, water_phase="liquid"
+        )
+        self.assertEqual(res_below.water_phase, "ice")
+        self.assertAlmostEqual(res_below.water_rich.ratio, res_below_ice.water_rich.ratio, places=12)
+        # Ice is more stable than supercooled water -> higher f_min and higher r_min
+        self.assertGreater(res_below.water_rich.fugacity_Pa, res_below_L.water_rich.fugacity_Pa)
+        self.assertGreater(res_below.water_rich.ratio, res_below_L.water_rich.ratio)
+
+    def test_binary_ch4_c3h8_handles_unstable_sI_and_vle_pinch(self) -> None:
+        P = 50.0 * pc.ATM_TO_PA
+        guests = (models.METHANE_PP72, models.PROPANE_PP72)
+        structs = (models.SI_PP72, models.SII_PP72)
+        ridges, quads = equilibrium.compute_binary_three_phase_ridge(P, guests, structs, n_y=30)
+        # Pure propane cannot form sI (nan), while sII forms across the full composition range
+        self.assertTrue(np.isnan(ridges["sI"][-1].T_diss))
+        self.assertTrue(np.isfinite(ridges["sII"][-1].T_diss))
+        self.assertEqual(len(quads), 1)
+        self.assertIn("sI -> sII", quads[0].label)
+
+        sl = equilibrium.extract_binary_isothermal_domains(
+            275.0, P, guests, structs, n_theta=100, n_s=8
+        )
+        self.assertTrue(sl.fluid_curve.has_vle)
+        self.assertEqual(len(sl.loops_r["sI"]), 1)
+        self.assertEqual(len(sl.loops_r["sII"]), 1)
+        self.assertGreater(len(sl.water_rich_transitions), 0)
+        self.assertGreater(len(sl.fluid_rich_transitions), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
