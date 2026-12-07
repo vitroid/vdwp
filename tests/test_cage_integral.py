@@ -192,6 +192,29 @@ class TestMultiOccupancy(unittest.TestCase):
         self.assertAlmostEqual(sum(probs.values()), 1.0, places=12)
         self.assertGreater(mean_n, 2.5)
 
+    def test_hs3_structure_h_lattice_and_20hedron(self) -> None:
+        """sH (HS3) generates 5^12 ('12'), 4^3 5^6 6^3 ('12_1'), and 5^12 6^8 ('20') cages."""
+        hs3 = generate_tip4pice_lattice("HS3", seed=1)
+        self.assertEqual(hs3.structure, "HS3")
+        self.assertEqual(len(hs3.cage_indices("12")), 48)
+        self.assertEqual(len(hs3.cage_indices("12_1")), 32)
+        self.assertEqual(len(hs3.cage_indices(12)), 80)
+        self.assertEqual(len(hs3.cage_indices(20)), 16)
+        self.assertEqual(len(hs3.cage_indices("20")), 16)
+
+        env20 = extract_cage_environment(hs3, hs3.cage_indices(20)[0])
+        self.assertEqual(env20.structure, "HS3")
+        self.assertEqual(env20.cage_type, 20)
+        self.assertEqual(env20.cage_label, "20")
+        self.assertGreater(env20.wall_radius_aa, 5.1)
+        self.assertLess(env20.wall_radius_aa, 5.6)
+
+        field20 = build_cage_potential_field(env20, spacing_aa=0.20, ewald_alpha=0.36)
+        r_fft = double_occupancy_fft(field20, H2_MICHELS, 250.0)
+        self.assertTrue(np.isfinite(r_fft.f1_a_kj))
+        self.assertTrue(np.isfinite(r_fft.f2_kj))
+        self.assertLess(r_fft.f2_kj - r_fft.f1_a_kj, r_fft.f1_a_kj + 20.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 import numpy as np
@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 from vdwp import crystals as vdwp_crystals
 from vdwp.cage.molecules import TIP4PICE_EPSILON_OO, TIP4PICE_SIGMA_OO
 
-StructureName = Literal["CS1", "CS2", "TS1", "HS1"]
+StructureName = Literal["CS1", "CS2", "TS1", "HS1", "HS3"]
 
 # Abascal, Sanz, Fernandez, Vega, J. Chem. Phys. 122, 234511 (2005): TIP4P/Ice
 TIP4PICE_Q_H = 0.5897  # e
@@ -24,6 +24,7 @@ DEFAULT_SUPERCELL: dict[StructureName, tuple[int, int, int]] = {
     "CS2": (2, 2, 2),
     "TS1": (1, 1, 2),
     "HS1": (2, 2, 2),
+    "HS3": (2, 2, 2),
 }
 
 CAGE_WALL_COUNT: dict[int, int] = {
@@ -31,6 +32,12 @@ CAGE_WALL_COUNT: dict[int, int] = {
     14: 24,
     15: 26,
     16: 28,
+    20: 36,
+}
+
+# Default empty-hydrate TIP4P/Ice density [g/cm^3] for structures not in vdwp.crystals.tip4pice_data
+EXTRA_TIP4PICE_DENSITY: dict[str, float] = {
+    "HS3": 0.777,  # sH empty-hydrate TIP4P/Ice density
 }
 
 
@@ -58,10 +65,14 @@ def tip4pice_body_sites() -> tuple[NDArray[np.float64], NDArray[np.float64]]:
 
 
 def tip4pice_density_for_structure(structure: StructureName) -> float:
-    """Return TIP4P/Ice empty-hydrate mass density [g/cm^3] at 273 K, 5 MPa from ``vdwp.crystals``."""
-    raw = vdwp_crystals.tip4pice_data[structure].split()
-    molar_volume_cm3 = float(raw[2])
-    return H2O_MOLAR_MASS / molar_volume_cm3
+    """Return TIP4P/Ice empty-hydrate mass density [g/cm^3] at 273 K, 5 MPa."""
+    if structure in vdwp_crystals.tip4pice_data:
+        raw = vdwp_crystals.tip4pice_data[structure].split()
+        molar_volume_cm3 = float(raw[2])
+        return H2O_MOLAR_MASS / molar_volume_cm3
+    if structure in EXTRA_TIP4PICE_DENSITY:
+        return EXTRA_TIP4PICE_DENSITY[structure]
+    raise ValueError(f"No default TIP4P/Ice density registered for structure {structure!r}")
 
 
 @dataclass(frozen=True)
@@ -76,6 +87,7 @@ class HydrateLattice:
     cage_types: list[int]
     cage_centers: NDArray[np.float64]  # (N_cages, 3) [AA]
     seed: int
+    cage_labels: list[str] = field(default_factory=list)
 
     @property
     def n_waters(self) -> int:
@@ -89,7 +101,10 @@ class HydrateLattice:
     def number_density_aa3(self) -> float:
         return self.n_waters / self.volume_aa3
 
-    def cage_indices(self, cage_type: int) -> list[int]:
+    def cage_indices(self, cage_type: int | str) -> list[int]:
+        if isinstance(cage_type, str):
+            labels = self.cage_labels or [str(ct) for ct in self.cage_types]
+            return [i for i, lbl in enumerate(labels) if lbl == cage_type]
         return [i for i, ct in enumerate(self.cage_types) if ct == cage_type]
 
 
@@ -107,6 +122,7 @@ class CageEnvironment:
     charge_val: NDArray[np.float64]  # (3 * N_w,) [e]
     wall_radius_aa: float
     min_wall_radius_aa: float
+    cage_label: str = ""
 
 
 def _wrap_centered(coords: NDArray[np.float64], cell: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -153,9 +169,11 @@ def generate_tip4pice_lattice(
     charge_pos = all_sites[:, 1:, :].reshape(-1, 3).copy()
     charge_val = np.tile(body_q[1:], len(com_aa))
 
+    cage_labels = [str(ct) for ct in raw["repcagetype"]]
     cage_types: list[int] = []
-    for ct in raw["repcagetype"]:
-        digits = "".join(ch for ch in str(ct) if ch.isdigit())
+    for label in cage_labels:
+        head = label.split("_", 1)[0]
+        digits = "".join(ch for ch in head if ch.isdigit())
         cage_types.append(int(digits))
 
     cage_centers = np.asarray(raw["repcagepos"], dtype=np.float64) @ cell_aa
@@ -169,6 +187,7 @@ def generate_tip4pice_lattice(
         cage_types=cage_types,
         cage_centers=cage_centers,
         seed=seed,
+        cage_labels=cage_labels,
     )
 
 
@@ -179,6 +198,11 @@ def extract_cage_environment(
     """Shift a periodic hydrate lattice so the specified cage sits at the origin."""
     center = lattice.cage_centers[cage_index]
     cage_type = lattice.cage_types[cage_index]
+    cage_label = (
+        lattice.cage_labels[cage_index]
+        if cage_index < len(lattice.cage_labels)
+        else str(cage_type)
+    )
 
     o_raw_diff = lattice.oxygen_pos - center
     o_shifted = _wrap_centered(o_raw_diff, lattice.cell)
@@ -202,6 +226,7 @@ def extract_cage_environment(
         charge_val=lattice.charge_val.copy(),
         wall_radius_aa=float(np.mean(wall_dists)),
         min_wall_radius_aa=float(wall_dists[0]),
+        cage_label=cage_label,
     )
 
 
