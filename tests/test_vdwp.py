@@ -336,6 +336,62 @@ class TestLegacyVdWPAndEquilibrium(unittest.TestCase):
         )
         self.assertAlmostEqual(p_ch4 / 1e6, 2.635, places=2)
 
+    def test_eutectic_pinchoff_and_floating_island_topologies(self) -> None:
+        P = 50.0 * pc.ATM_TO_PA
+        structs = (models.SI_3SHELL_SK08, models.SII_3SHELL_SK08)
+        c3_bs00 = models.GuestParams(
+            name="C3H8", a=0.6502, sigma=3.41670, eps_k=192.855, Tc=369.83, Pc=4.248e6, omega=0.1523
+        )
+        co2_sk08 = models.GuestParams(
+            name="CO2", a=0.6805, sigma=2.97638, eps_k=175.405, Tc=304.128, Pc=7.3773e6, omega=0.2239
+        )
+
+        # Category 4 (C3H8 + C2H6): eutectic pinch-off and large Delta r
+        sl_below = equilibrium.extract_binary_isothermal_domains(
+            274.0, P, (c3_bs00, models.ETHANE_SK08), structs, use_eos=True, n_theta=120, n_s=8
+        )
+        self.assertEqual(len(sl_below.loops_r["sI"]), 1)
+        self.assertEqual(len(sl_below.loops_r["sII"]), 1)
+        self.assertEqual(len(sl_below.coexistence_bands), 1)
+        band = sl_below.coexistence_bands[0]
+        dr = float(band.r_first[0, 0] + band.r_first[0, 1] - band.r_second[0, 0] - band.r_second[0, 1])
+        self.assertGreater(abs(dr), 0.05)
+
+        # Above T_eut (~276.6 K) and below T_diss(C3H8 ~277.3 K): separated sII and sI islands
+        sl_above = equilibrium.extract_binary_isothermal_domains(
+            277.0, P, (c3_bs00, models.ETHANE_SK08), structs, use_eos=True, n_theta=120, n_s=8
+        )
+        self.assertEqual(len(sl_above.loops_r["sI"]), 1)
+        self.assertEqual(len(sl_above.loops_r["sII"]), 1)
+        self.assertEqual(len(sl_above.coexistence_bands), 0)
+        self.assertTrue(np.any(sl_above.s_W > sl_above.s_F))
+
+        # Category 5 (CO2 + C3H8): detached mid-composition floating sII island above T_diss(CO2)
+        sl_isl = equilibrium.extract_binary_isothermal_domains(
+            286.0, P, (co2_sk08, c3_bs00), structs, use_eos=True, n_theta=140, n_s=8
+        )
+        self.assertEqual(len(sl_isl.loops_r["sI"]), 0)
+        self.assertEqual(len(sl_isl.loops_r["sII"]), 1)
+        loop_f = sl_isl.loops_f["sII"][0]
+        # Detached from both pure-CO2 (f2=0) and pure-C3H8 (f1=0) axes
+        self.assertGreater(float(np.min(loop_f[:, 0])), 1e4)
+        self.assertGreater(float(np.min(loop_f[:, 1])), 1e4)
+
+        # Unequal W/F transition counts (CH4 + CF4 at 235 K): must match globally closest angle,
+        # not cross-link an axis-terminated low-z2 W transition to a high-z2 F transition.
+        cf4_kih = models.GuestParams(
+            name="CF4", a=0.72783, sigma=3.1356, eps_k=153.89, Tc=227.51, Pc=3.750e6, omega=0.1785
+        )
+        sl_ep = equilibrium.extract_binary_isothermal_domains(
+            235.0, P, (models.METHANE_SK08, cf4_kih), structs, use_eos=True, n_theta=120, n_s=6
+        )
+        self.assertEqual(len(sl_ep.coexistence_bands), 1)
+        bd_ep = sl_ep.coexistence_bands[0]
+        z2_w = float(bd_ep.r_first[0, 1] / np.sum(bd_ep.r_first[0]))
+        z2_f = float(bd_ep.r_first[-1, 1] / np.sum(bd_ep.r_first[-1]))
+        self.assertGreater(z2_w, 0.5)
+        self.assertGreater(z2_f, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

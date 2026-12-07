@@ -1,0 +1,100 @@
+"""Atomistic 6D cage-integral engine via 3D potential-field decomposition and Sobol QMC."""
+
+from vdwp.cage.field import COULOMB_KJ_AA_E2, CagePotentialField, build_cage_potential_field
+from vdwp.cage.integrator import (
+    CageHistogram,
+    combine_cage_histograms,
+    integrate_cage,
+    place_molecule_batch,
+)
+from vdwp.cage.lattice import (
+    CAGE_WALL_COUNT,
+    DEFAULT_SUPERCELL,
+    TIP4PICE_D_OM,
+    TIP4PICE_EPSILON_OO,
+    TIP4PICE_Q_H,
+    TIP4PICE_Q_M,
+    TIP4PICE_SIGMA_OO,
+    CageEnvironment,
+    HydrateLattice,
+    StructureName,
+    extract_cage_environment,
+    generate_tip4pice_lattice,
+    tip4pice_body_sites,
+    tip4pice_density_for_structure,
+)
+from vdwp.cage.molecules import (
+    CH4_MT2022,
+    CH4_TRAPPE,
+    MolecularShape,
+    RigidMolecule,
+    build_rigid_molecule,
+    make_br2_lj,
+    make_br2_sigma_hole,
+    make_ch3br_opls,
+    make_co2_epm2,
+    make_monatomic_lj,
+)
+from vdwp.cage.multi_occupancy import (
+    AR_LJ,
+    H2_MICHELS,
+    N2_SPHERICAL,
+    NE_LJ,
+    DoubleOccupancyFFTResult,
+    MultiOccupancyHistogram,
+    MultiOccupancySISResult,
+    cage_grand_potential_multi,
+    double_occupancy_fft,
+    multi_occupancy_histogram,
+    multi_occupancy_sis,
+)
+
+__all__ = [
+    # Molecules
+    "MolecularShape",
+    "RigidMolecule",
+    "build_rigid_molecule",
+    "make_monatomic_lj",
+    "make_br2_lj",
+    "make_br2_sigma_hole",
+    "make_co2_epm2",
+    "make_ch3br_opls",
+    "CH4_TRAPPE",
+    "CH4_MT2022",
+    # Lattices & cages
+    "StructureName",
+    "TIP4PICE_SIGMA_OO",
+    "TIP4PICE_EPSILON_OO",
+    "TIP4PICE_Q_H",
+    "TIP4PICE_Q_M",
+    "TIP4PICE_D_OM",
+    "DEFAULT_SUPERCELL",
+    "CAGE_WALL_COUNT",
+    "HydrateLattice",
+    "CageEnvironment",
+    "tip4pice_body_sites",
+    "tip4pice_density_for_structure",
+    "generate_tip4pice_lattice",
+    "extract_cage_environment",
+    # 3D potential field
+    "COULOMB_KJ_AA_E2",
+    "CagePotentialField",
+    "build_cage_potential_field",
+    # 6D QMC histogram integrator
+    "CageHistogram",
+    "combine_cage_histograms",
+    "integrate_cage",
+    "place_molecule_batch",
+    # Multiple-occupancy solvers (monatomic guests)
+    "H2_MICHELS",
+    "AR_LJ",
+    "NE_LJ",
+    "N2_SPHERICAL",
+    "DoubleOccupancyFFTResult",
+    "MultiOccupancyHistogram",
+    "MultiOccupancySISResult",
+    "double_occupancy_fft",
+    "multi_occupancy_histogram",
+    "multi_occupancy_sis",
+    "cage_grand_potential_multi",
+]

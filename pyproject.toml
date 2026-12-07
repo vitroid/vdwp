@@ -1,23 +1,72 @@
-[tool.poetry]
+[project]
 name = "vdwp"
-version = "0.2.0"
+version = "0.3.0"
 description = "van der Waals--Platteeuw statistical thermodynamics library for clathrate hydrates."
-authors = ["vitroid <vitroid@gmail.com>"]
 readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [
+    { name = "Masakazu Matsumoto", email = "vitroid@gmail.com" },
+]
+keywords = [
+    "clathrate hydrate",
+    "gas hydrate",
+    "van der Waals-Platteeuw",
+    "statistical thermodynamics",
+    "phase diagram",
+    "free energy",
+    "physical chemistry",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Chemistry",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Typing :: Typed",
+]
+dependencies = [
+    "numpy>=2.0",
+    "scipy>=1.13",
+]
+
+[project.optional-dependencies]
+plot = ["matplotlib>=3.10.1"]
+cage = ["genice2>=2.2"]
+
+[project.urls]
+Homepage = "https://github.com/vitroid/vdwp"
+Repository = "https://github.com/vitroid/vdwp"
+Issues = "https://github.com/vitroid/vdwp/issues"
+
+[tool.poetry]
 packages = [{ include = "vdwp" }]
-
-[tool.poetry.dependencies]
-python = ">=3.11,<3.14"
-numpy = "^2.0"
-scipy = "^1.13"
-matplotlib = { version = "^3.10.1", optional = true }
-
-[tool.poetry.extras]
-plot = ["matplotlib"]
+include = [
+    { path = "tests/*.py", format = "sdist" },
+]
+exclude = [
+    "**/.DS_Store",
+    "vdwp/Makefile",
+    "2017",
+    "cage_integral",
+    "histogram",
+    "ljd",
+    "node_modules",
+    "svelte-app",
+    "eq.txt",
+    "package-lock.json",
+    "poetry.toml",
+    "poetry.lock",
+]
 
 [tool.poetry.group.dev.dependencies]
-pytest = "^8.0"
+pytest = ">=8.0"
 
 [build-system]
-requires = ["poetry-core"]
+requires = ["poetry-core>=2.0.0"]
 build-backend = "poetry.core.masonry.api"

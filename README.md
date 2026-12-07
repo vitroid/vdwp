@@ -2,6 +2,12 @@
 
 A typed Python library for **van der Waals–Platteeuw (vdWP)** statistical thermodynamics of clathrate hydrates.
 
+> **Looking for the figure scripts from Matsumoto & Tanaka (*Energy Fuels* 36, 10667–10674, 2022; MT2022)?**
+> The MT2022 paper states that its figures were generated in this repository. To keep `vdwp` focused as a reusable library, the MT2022 figure scripts (`Figure1.py`–`Figure4.py`) have been separated into a dedicated repository:
+> **https://github.com/vitroid/MT2022**
+>
+> Clone it with `git clone --recursive https://github.com/vitroid/MT2022.git` to reproduce Figures 1–4 using the pinned MT2022-compatible `vdwp` commit (`mt2022-compat`, `8857991`) via git submodule. The original 2022-05-08 snapshot of `vdwp` is also archived in this repository at tag `archive-mt2022-2022` (`fa3f135`).
+
 ## Features
 
 - **Kihara / Lennard-Jones–Devonshire (LJD) cell potentials** (`vdwp.ljd`): 1-shell and multi-shell spherical cell potentials, overflow-safe cage free-energy integration, and Langmuir adsorption constants.
@@ -11,22 +17,31 @@ A typed Python library for **van der Waals–Platteeuw (vdWP)** statistical ther
   - Generic `HydrateSystem` supporting arbitrary guest mixtures and crystal structures (sI, sII, sH, 1-shell or multi-shell).
   - Single-component water-rich ($W + H$) and gas-rich ($H + V$) coexistence composition bounds, dissociation temperature $T_{\mathrm{diss}}(P)$, and dissociation pressure $P_{\mathrm{diss}}(T)$.
   - Binary-mixture 3-phase dissociation ridges, 4-phase structural transition points ($L_w + \mathrm{sI} + \mathrm{sII} + F$), exact isothermal stability domains with connected two-phase `CoexistenceBand` polygons (`polygon_r`, `polygon_z2r`, `tieline_curve_z2r`), and temperature-traced three-phase structural transition boundaries (`trace_structural_transitions`).
+- **Atomistic 6D cage free-energy integration & multiple occupancy** (`vdwp.cage`):
+  - Guest-independent 3D potential field decomposition ($\Phi_{12}, \Phi_6, \Phi_{\mathrm{elec}}$) with smooth effective-distance tricubic B-spline interpolation ($s_{12}, s_6$) and exact 3D periodic Ewald electrostatics.
+  - Temperature-independent 1D configurational density of states $g_1(w)$ via two-stage adaptive stratified randomized 6D Sobol QMC ($SO(3)$ / $S^2$ uniform orientations) and multi-cage proton-disorder averaging (with optional `genice2` backend).
+  - Monatomic multiple-occupancy solvers reusing the same 3D field: deterministic spectrally convergent 3D FFT convolution ($n=2$, homonuclear & heteronuclear, plus exact 2-body spatial densities), 1-body-field importance-sampling histograms (`IS-Histo`, temperature-independent $g_n(W)$), and field-guided sequential importance sampling + vectorized MCMC (`SIS`, $n = 1 \dots n_{\max}$).
 - **PEP 561 typed** (`vdwp/py.typed`) with lean core dependencies (`numpy`, `scipy`).
 
 ## Installation
 
-From a local clone (e.g., from a sibling paper repository):
+From PyPI:
+
+```bash
+pip install vdwp
+```
+
+With optional extras:
+
+```bash
+pip install "vdwp[cage]"  # GenIce2 backend for proton-disordered hydrate lattices
+pip install "vdwp[plot]"  # matplotlib
+```
+
+Or from a local clone:
 
 ```bash
 pip install -e ../vdwp
-# or with Poetry:
-poetry add ../vdwp
-```
-
-Optional extras:
-
-```bash
-pip install -e "../vdwp[plot]"  # matplotlib
 ```
 
 ## Quick Start
@@ -73,6 +88,7 @@ sl = vdwp.extract_binary_isothermal_domains(278.0, P, guests, structures)
 - `vdwp/eos.py`: Peng–Robinson EOS and binary fluid VLE envelope.
 - `vdwp/reference.py`: Empty-hydrate reference chemical potential differences.
 - `vdwp/equilibrium.py`: `HydrateSystem` and single-/two-component coexistence solvers.
+- `vdwp/cage/`: atomistic 3D potential fields (`field.py`), rigid molecules (`molecules.py`), GenIce2 TIP4P/Ice lattice extraction (`lattice.py`), 6D stratified Sobol QMC integrator (`integrator.py`), and monatomic multiple-occupancy solvers (`multi_occupancy.py`).
 - `vdwp/vdWP.py`, `vdwp/chempot.py`, `vdwp/antoine.py`, `vdwp/crystals.py`, `vdwp/normalmode.py`, `vdwp/physconst.py`: core/legacy vdWP utilities (fully typed and backward compatible).
 
 ## Testing

@@ -599,7 +599,9 @@ def compute_binary_three_phase_ridge(
         np.concatenate([
             np.array([0.0]),
             np.geomspace(1e-5, 0.05, 45),
-            np.linspace(0.05, 1.0, n_y),
+            np.linspace(0.05, 0.95, n_y),
+            1.0 - np.geomspace(1e-5, 0.05, 45),
+            np.array([1.0]),
         ])
     )
     fc_cache: dict[float, FluidCurve] = {}
@@ -796,18 +798,33 @@ def extract_binary_isothermal_domains(
             sys.phi_w(sA, [sf * ct, sf * st])
         )
 
-    # Locate exact 3-phase structural transition angles on W+H and H+F boundaries
+    # Locate exact 3-phase structural transition angles on W+H and H+F boundaries,
+    # as well as exact pinch-off / detachment angles where s_W(theta) == s_F(theta).
     sW_base_A = np.array([sys.solve_s_water_rich(sA, [float(np.cos(t)), float(np.sin(t))]) for t in base_thetas])
     sW_base_B = np.array([sys.solve_s_water_rich(sB, [float(np.cos(t)), float(np.sin(t))]) for t in base_thetas])
     sF_base = fc.s_max(base_thetas)
-    dF_base = np.asarray(
-        sys.phi_w(sB, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)])
-    ) - np.asarray(
-        sys.phi_w(sA, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)])
+    phiF_base_A = np.asarray(
+        sys.phi_w(sA, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)]),
+        dtype=np.float64,
     )
+    phiF_base_B = np.asarray(
+        sys.phi_w(sB, [sF_base * np.cos(base_thetas), sF_base * np.sin(base_thetas)]),
+        dtype=np.float64,
+    )
+    dF_base = phiF_base_B - phiF_base_A
+    phi_min_base = np.minimum(phiF_base_A, phiF_base_B)
+
+    def _phi_min_on_F(th: float) -> float:
+        sf = float(fc.s_max(th))
+        ct, st = float(np.cos(th)), float(np.sin(th))
+        return min(
+            float(sys.phi_w(sA, [sf * ct, sf * st])),
+            float(sys.phi_w(sB, [sf * ct, sf * st])),
+        )
 
     water_rich_transitions: list[tuple[float, float]] = []
     fluid_rich_transitions: list[tuple[float, float]] = []
+    pinch_thetas: list[float] = []
     refined_thetas: list[float] = []
 
     dW_base = sW_base_B - sW_base_A
@@ -832,6 +849,19 @@ def extract_binary_isothermal_domains(
                 if float(sys.phi_w(sA, [f1_f, f2_f])) <= 1e-7:
                     fluid_rich_transitions.append((f1_f, f2_f))
                     refined_thetas.extend([max(0.0, th_f - 1e-7), th_f, min(0.5 * np.pi, th_f + 1e-7)])
+
+        if np.isfinite(phi_min_base[i]) and np.isfinite(phi_min_base[i + 1]):
+            if phi_min_base[i] * phi_min_base[i + 1] <= 0.0 and phi_min_base[i] != phi_min_base[i + 1]:
+                th_p = float(brentq(_phi_min_on_F, float(base_thetas[i]), float(base_thetas[i + 1]), xtol=1e-11))
+                pinch_thetas.append(th_p)
+                refined_thetas.extend([max(0.0, th_p - 1e-7), th_p, min(0.5 * np.pi, th_p + 1e-7)])
+
+    # Densify narrow detached floating islands between consecutive pinch-off roots
+    if len(pinch_thetas) >= 2:
+        p_sorted = sorted(pinch_thetas)
+        for th_a, th_b in zip(p_sorted[:-1], p_sorted[1:]):
+            if 1e-5 < (th_b - th_a) < 0.25 and _phi_min_on_F(0.5 * (th_a + th_b)) < 0.0:
+                refined_thetas.extend(np.linspace(th_a, th_b, 28).tolist())
 
     # Add fine angular samples between each water-rich / fluid-rich transition pair
     for f1_w, f2_w in water_rich_transitions:
@@ -908,51 +938,115 @@ def extract_binary_isothermal_domains(
         intervals[sA].append(seg_for[sA])
         intervals[sB].append(seg_for[sB])
 
-    # Augment tie-lines by sweeping radius s between exact W+sI+sII and sI+sII+F vertices
-    # so even nearly-radial coexistence curves are densely sampled and grouped into bands.
+    # Trace each sI-sII coexistence curve from W+sI+sII to sI+sII+F using chord-normal
+    # continuation, which works reliably even when polar radius s is decreasing or curved.
     coexistence_bands: list[CoexistenceBand] = []
     if water_rich_transitions and fluid_rich_transitions:
         dense_tl_f: list[tuple[float, float]] = []
         dense_tl_r: list[tuple[tuple[float, float], tuple[float, float]]] = []
         w_sorted = sorted(water_rich_transitions, key=lambda pt: float(np.arctan2(pt[1], pt[0])))
-        for f1_w, f2_w in w_sorted:
-            s_start = float(np.hypot(f1_w, f2_w))
-            th_start = float(np.arctan2(f2_w, f1_w))
-            f1_f, f2_f = min(
-                fluid_rich_transitions,
-                key=lambda pt: abs(float(np.arctan2(pt[1], pt[0])) - th_start),
+        f_sorted = sorted(fluid_rich_transitions, key=lambda pt: float(np.arctan2(pt[1], pt[0])))
+
+        # Pair W+sI+sII and sI+sII+F endpoints: when counts match, monotonic angular order
+        # is topologically unique; when unequal (e.g. a coexistence curve exits through a
+        # pure-component axis f1=0 or f2=0), match globally closest pairs in angle first.
+        if len(w_sorted) == len(f_sorted):
+            endpoint_pairs = list(zip(w_sorted, f_sorted))
+        else:
+            candidates = sorted(
+                (
+                    (
+                        abs(
+                            float(np.arctan2(f_sorted[fi][1], f_sorted[fi][0]))
+                            - float(np.arctan2(w_sorted[wi][1], w_sorted[wi][0]))
+                        ),
+                        wi,
+                        fi,
+                    )
+                    for wi in range(len(w_sorted))
+                    for fi in range(len(f_sorted))
+                ),
+                key=lambda item: item[0],
             )
-            s_end = float(np.hypot(f1_f, f2_f))
-            th_end = float(np.arctan2(f2_f, f1_f))
-            if s_end <= s_start:
+            endpoint_pairs = []
+            used_w: set[int] = set()
+            used_f: set[int] = set()
+            for dist, wi, fi in candidates:
+                if wi in used_w or fi in used_f:
+                    continue
+                used_w.add(wi)
+                used_f.add(fi)
+                endpoint_pairs.append((w_sorted[wi], f_sorted[fi]))
+            endpoint_pairs.sort(key=lambda pair: float(np.arctan2(pair[0][1], pair[0][0])))
+
+        for (f1_w, f2_w), (f1_f, f2_f) in endpoint_pairs:
+            df1 = f1_f - f1_w
+            df2 = f2_f - f2_w
+            chord_len = float(np.hypot(df1, df2))
+            if chord_len < 1e-9:
                 continue
-            th_lo = max(0.0, min(th_start, th_end) - 0.05)
-            th_hi = min(0.5 * np.pi, max(th_start, th_end) + 0.05)
+            # Unit normal to the chord in (f1, f2) space
+            n1, n2 = -df2 / chord_len, df1 / chord_len
             band_f: list[tuple[float, float]] = []
             band_rA: list[tuple[float, float]] = []
             band_rB: list[tuple[float, float]] = []
-            for s_cur in np.linspace(s_start, s_end, 25):
-                def _diff_th(th_val: float) -> float:
-                    return float(
-                        sys.phi_w(sB, [s_cur * float(np.cos(th_val)), s_cur * float(np.sin(th_val))])
-                    ) - float(
-                        sys.phi_w(sA, [s_cur * float(np.cos(th_val)), s_cur * float(np.sin(th_val))])
-                    )
 
-                d_a, d_b = _diff_th(th_lo), _diff_th(th_hi)
-                if d_a * d_b <= 0.0 and d_a != d_b:
-                    th_c = float(brentq(_diff_th, th_lo, th_hi, xtol=1e-10))
-                    f1c, f2c = float(s_cur * np.cos(th_c)), float(s_cur * np.sin(th_c))
-                    if s_cur <= float(fc.s_max(th_c)) * (1.0 + 1e-6) and float(sys.phi_w(sA, [f1c, f2c])) <= 1e-5:
-                        dense_tl_f.append((f1c, f2c))
-                        r1_A, r2_A = sys.composition(sA, [f1c, f2c])
-                        r1_B, r2_B = sys.composition(sB, [f1c, f2c])
-                        pA = (float(r1_A), float(r2_A))
-                        pB = (float(r1_B), float(r2_B))
-                        dense_tl_r.append((pA, pB))
-                        band_f.append((f1c, f2c))
-                        band_rA.append(pA)
-                        band_rB.append(pB)
+            def _record_point(f1c: float, f2c: float) -> None:
+                dense_tl_f.append((f1c, f2c))
+                r1_A, r2_A = sys.composition(sA, [f1c, f2c])
+                r1_B, r2_B = sys.composition(sB, [f1c, f2c])
+                pA = (float(r1_A), float(r2_A))
+                pB = (float(r1_B), float(r2_B))
+                dense_tl_r.append((pA, pB))
+                band_f.append((f1c, f2c))
+                band_rA.append(pA)
+                band_rB.append(pB)
+
+            _record_point(f1_w, f2_w)
+            tau_prev = 0.0
+            for u in np.linspace(0.0, 1.0, 25)[1:-1]:
+                b1 = f1_w + float(u) * df1
+                b2 = f2_w + float(u) * df2
+
+                def _diff_tau(tau: float) -> float:
+                    x = b1 + tau * n1
+                    y = b2 + tau * n2
+                    if x < 0.0 or y < 0.0:
+                        return float("nan")
+                    return float(sys.phi_w(sB, [x, y])) - float(sys.phi_w(sA, [x, y]))
+
+                # Bracket root around tau_prev with geometrically expanding half-widths
+                # constrained to the non-negative quadrant f1 >= 0, f2 >= 0.
+                tau_min_quad = -float("inf")
+                tau_max_quad = float("inf")
+                for b_c, n_c in ((b1, n1), (b2, n2)):
+                    if n_c > 1e-15:
+                        tau_min_quad = max(tau_min_quad, -b_c / n_c)
+                    elif n_c < -1e-15:
+                        tau_max_quad = min(tau_max_quad, -b_c / n_c)
+
+                found_tau: float | None = None
+                for scale in (0.02, 0.06, 0.18, 0.50, 1.50):
+                    hw = max(scale * chord_len, 100.0)
+                    lo = max(tau_min_quad, tau_prev - hw)
+                    hi = min(tau_max_quad, tau_prev + hw)
+                    if hi <= lo:
+                        continue
+                    v_lo, v_hi = _diff_tau(lo), _diff_tau(hi)
+                    if np.isfinite(v_lo) and np.isfinite(v_hi) and v_lo * v_hi <= 0.0 and v_lo != v_hi:
+                        found_tau = float(brentq(_diff_tau, lo, hi, xtol=1e-6, rtol=1e-10))
+                        break
+
+                if found_tau is not None:
+                    f1c = b1 + found_tau * n1
+                    f2c = b2 + found_tau * n2
+                    th_c = float(np.arctan2(f2c, f1c))
+                    s_c = float(np.hypot(f1c, f2c))
+                    if s_c <= float(fc.s_max(th_c)) * (1.0 + 1e-6) and float(sys.phi_w(sA, [f1c, f2c])) <= 1e-5:
+                        tau_prev = found_tau
+                        _record_point(f1c, f2c)
+
+            _record_point(f1_f, f2_f)
             if len(band_f) >= 2:
                 coexistence_bands.append(
                     CoexistenceBand(
